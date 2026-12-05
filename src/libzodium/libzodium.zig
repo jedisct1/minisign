@@ -24,12 +24,20 @@ export fn randombytes_buf(pnt: [*c]u8, len: usize) callconv(.c) void {
     secureRandom(pnt[0..len]);
 }
 
+// Like libsodium, sodium_free() wipes the memory, so its length is stored before the data.
+const malloc_header_len = 16;
+
 export fn sodium_malloc(len: usize) callconv(.c) ?*anyopaque {
-    return std.c.malloc(len);
+    const base: [*]u8 = @ptrCast(std.c.malloc(malloc_header_len +| len) orelse return null);
+    mem.writeInt(usize, base[0..@sizeOf(usize)], len, .native);
+    return base + malloc_header_len;
 }
 
 export fn sodium_free(pnt: ?*anyopaque) callconv(.c) void {
-    return std.c.free(pnt);
+    const data: [*]u8 = @ptrCast(pnt orelse return);
+    const base = data - malloc_header_len;
+    crypto.secureZero(u8, data[0..mem.readInt(usize, base[0..@sizeOf(usize)], .native)]);
+    std.c.free(base);
 }
 
 export fn crypto_pwhash_scryptsalsa208sha256(

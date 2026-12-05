@@ -365,9 +365,13 @@ seckey_compute_chk(unsigned char chk[crypto_generichash_BYTES], const SeckeyStru
 static void
 decrypt_key(SeckeyStruct *const seckey_struct, unsigned char chk[crypto_generichash_BYTES])
 {
-    char          *pwd = xsodium_malloc(PASSWORDMAXBYTES);
+    char          *pwd          = xsodium_malloc(PASSWORDMAXBYTES);
+    const uint64_t kdf_memlimit = le64_load(seckey_struct->kdf_memlimit_le);
     unsigned char *stream;
 
+    if (kdf_memlimit < 1024U || kdf_memlimit > (uint64_t) SIZE_MAX) {
+        exit_msg("The secret key can't be decrypted - The file may be damaged");
+    }
     if (get_password(pwd, PASSWORDMAXBYTES, "Password: ") != 0) {
         exit_msg("get_password()");
     }
@@ -603,7 +607,6 @@ sign(SeckeyStruct *seckey_struct, PubkeyStruct *pubkey_struct, const char *messa
     unsigned char *message;
     unsigned char *sig_and_trusted_comment;
     char          *tmp_trusted_comment = NULL;
-    size_t         comment_len;
     size_t         trusted_comment_len;
     size_t         message_len;
     int            hashed = 1;
@@ -615,31 +618,28 @@ sign(SeckeyStruct *seckey_struct, PubkeyStruct *pubkey_struct, const char *messa
         tmp_trusted_comment = default_trusted_comment(message_file, hashed);
         trusted_comment     = tmp_trusted_comment;
     }
+    trusted_comment_len = strlen(trusted_comment);
+    if (is_printable(trusted_comment) == 0) {
+        exit_msg("The trusted comment must be a line of printable text - Use -t to change it");
+    }
+    if (trusted_comment_len > TRUSTEDCOMMENTMAXBYTES - sizeof TRUSTED_COMMENT_PREFIX - 2U) {
+        exit_msg("Trusted comment too long");
+    }
     message = message_load(&message_len, message_file, hashed);
     memcpy(sig_struct.sig_alg, hashed ? SIGALG_HASHED : SIGALG, sizeof sig_struct.sig_alg);
     memcpy(sig_struct.keynum, seckey_struct->keynum_sk.keynum, sizeof sig_struct.keynum);
-    crypto_sign_detached(sig_struct.sig, NULL, message, message_len, seckey_struct->keynum_sk.sk);
+    if (crypto_sign_detached(sig_struct.sig, NULL, message, message_len,
+                             seckey_struct->keynum_sk.sk) != 0) {
+        exit_msg("Unable to compute a signature");
+    }
     free(message);
     if ((fp = fopen(sig_file, "w")) == NULL) {
         exit_err(sig_file);
-    }
-    comment_len = strlen(comment);
-    assert(strrchr(comment, '\r') == NULL && strrchr(comment, '\n') == NULL);
-    assert(COMMENTMAXBYTES > sizeof COMMENT_PREFIX);
-    if (comment_len >= COMMENTMAXBYTES - sizeof COMMENT_PREFIX) {
-        fprintf(stderr,
-                "Warning: comment too long. "
-                "This breaks compatibility with signify.\n");
     }
     xfprintf(fp, "%s%s\n", COMMENT_PREFIX, comment);
     xfput_b64(fp, (unsigned char *) (void *) &sig_struct, sizeof sig_struct);
 
     xfprintf(fp, "%s%s\n", TRUSTED_COMMENT_PREFIX, trusted_comment);
-    trusted_comment_len = strlen(trusted_comment);
-    assert(strrchr(trusted_comment, '\r') == NULL && strrchr(trusted_comment, '\n') == NULL);
-    if (trusted_comment_len >= TRUSTEDCOMMENTMAXBYTES - sizeof TRUSTED_COMMENT_PREFIX) {
-        exit_msg("Trusted comment too long");
-    }
     sig_and_trusted_comment = xmalloc((sizeof sig_struct.sig) + trusted_comment_len);
     memcpy(sig_and_trusted_comment, sig_struct.sig, sizeof sig_struct.sig);
     memcpy(sig_and_trusted_comment + sizeof sig_struct.sig, trusted_comment, trusted_comment_len);
@@ -1014,6 +1014,12 @@ main(int argc, char **argv)
         fprintf(stderr, "Unable to initialize the Sodium library\n");
         return 2;
     }
+#ifndef VERIFY_ONLY
+    if (comment != NULL && (strpbrk(comment, "\r\n") != NULL ||
+                            strlen(comment) > COMMENTMAXBYTES - sizeof COMMENT_PREFIX - 2U)) {
+        exit_msg("The untrusted comment must be a single line of up to 1002 bytes");
+    }
+#endif
     switch (action) {
 #ifndef VERIFY_ONLY
     case ACTION_GENERATE:

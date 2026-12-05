@@ -105,7 +105,7 @@ int
 xfprintf(FILE *fp, const char *format, ...)
 {
     char   *out;
-    size_t  out_maxlen = 4096U;
+    size_t  out_maxlen = 16384U;
     int     len;
     va_list va;
 
