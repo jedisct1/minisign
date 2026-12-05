@@ -489,7 +489,7 @@ encrypt_key(SeckeyStruct *const seckey_struct, const char *sk_file)
 }
 
 static SeckeyStruct *
-seckey_load_file(const char *sk_file, char *const sk_comment_line)
+seckey_load_file(const char *sk_file, char *const sk_comment_line, int ed25519)
 {
     char          sk_comment_line_buf[COMMENTMAXBYTES];
     SeckeyStruct *seckey_struct;
@@ -522,7 +522,9 @@ seckey_load_file(const char *sk_file, char *const sk_comment_line)
         exit_msg("base64 conversion failed - was an actual secret key given?");
     }
     sodium_free(seckey_s);
-    (void) key_alg(seckey_struct->sig_alg);
+    if (key_alg(seckey_struct->sig_alg) == KEYALG_SLHDSA && ed25519 != 0) {
+        exit_msg("-E and -l require an Ed25519 key, but this is an SLH-DSA key");
+    }
     if (memcmp(seckey_struct->chk_alg, CHKALG, sizeof seckey_struct->chk_alg) != 0) {
         exit_msg("Unsupported checksum function");
     }
@@ -826,7 +828,7 @@ write_pk_file(const char *pk_file, const PubkeyStruct *pubkey_struct)
 
 static int
 generate(KeyAlg alg, const char *pk_file, const char *sk_file, const char *comment, int force,
-         int unencrypted_key)
+         int unencrypted_key, int sk_file_is_default)
 {
     const char   *sig_alg       = alg == KEYALG_SLHDSA ? SIGALG_SLHDSA : SIGALG;
     SeckeyStruct *seckey_struct = xsodium_malloc(sizeof(SeckeyStruct));
@@ -881,22 +883,25 @@ generate(KeyAlg alg, const char *pk_file, const char *sk_file, const char *comme
     puts("");
     sodium_free(pubkey_struct);
     if (alg == KEYALG_SLHDSA) {
-        puts(
-            "minisign 0.12 and earlier can't verify signatures made with this key pair.\n"
-            "If you also have an Ed25519 key (minisign.key), you can still use it by adding -E.\n"
-            "Without -E, minisign2.key is used by default.\n");
+        puts("minisign 0.12 and earlier can't verify signatures made with this key pair.");
+        if (sk_file_is_default != 0) {
+            puts(
+                "If you also have an Ed25519 key (minisign.key), you can still use it with -E.\n"
+                "Without -E, minisign2.key is used by default.");
+        }
+        puts("");
     }
 
     return 0;
 }
 
 static int
-recreate_pk(const char *pk_file, const char *sk_file, int force)
+recreate_pk(const char *pk_file, const char *sk_file, int force, int ed25519)
 {
     SeckeyStruct *seckey_struct;
     PubkeyStruct  pubkey_struct;
 
-    seckey_struct = seckey_load_file(sk_file, NULL);
+    seckey_struct = seckey_load_file(sk_file, NULL, ed25519);
     if (pk_file == NULL) {
         pk_file = key_alg(seckey_struct->sig_alg) == KEYALG_SLHDSA ? SIG_DEFAULT_PKFILE2
                                                                    : SIG_DEFAULT_PKFILE;
@@ -908,6 +913,7 @@ recreate_pk(const char *pk_file, const char *sk_file, int force)
     memcpy(pubkey_struct.sig_alg, seckey_struct->sig_alg, sizeof pubkey_struct.sig_alg);
     memcpy(pubkey_struct.keynum_pk.keynum, seckey_struct->keynum_sk.keynum,
            sizeof pubkey_struct.keynum_pk.keynum);
+    /* Ed25519 and SLH-DSA secret keys both end with the public key */
     assert(sizeof seckey_struct->keynum_sk.sk > crypto_sign_PUBLICKEYBYTES);
     memcpy(pubkey_struct.keynum_pk.pk,
            seckey_struct->keynum_sk.sk + (sizeof seckey_struct->keynum_sk.sk) -
@@ -921,7 +927,7 @@ recreate_pk(const char *pk_file, const char *sk_file, int force)
 }
 
 static int
-update_password(const char *sk_file, int unencrypted_key)
+update_password(const char *sk_file, int unencrypted_key, int ed25519)
 {
     SeckeyStruct *seckey_struct;
     char         *sk_comment_line;
@@ -931,7 +937,7 @@ update_password(const char *sk_file, int unencrypted_key)
         printf("Key encryption for [%s] is going to be removed.\n", sk_file);
     }
     sk_comment_line = xsodium_malloc(COMMENTMAXBYTES);
-    seckey_struct   = seckey_load_file(sk_file, sk_comment_line);
+    seckey_struct   = seckey_load_file(sk_file, sk_comment_line, ed25519);
     seckey_unlock(seckey_struct, sk_file);
     memcpy(seckey_struct->kdf_alg, unencrypted_key ? KDFNONE : KDFALG,
            sizeof seckey_struct->kdf_alg);
@@ -1004,6 +1010,7 @@ main(int argc, char **argv)
     const char *pk_file = NULL;
 #ifndef VERIFY_ONLY
     char         *sk_file = NULL;
+    char         *legacy_sk_file;
     SeckeyStruct *seckey_struct;
 #endif
     const char *sig_file     = NULL;
@@ -1020,7 +1027,8 @@ main(int argc, char **argv)
     int           quiet  = 0;
     int           output = 0;
 #ifndef VERIFY_ONLY
-    int force = 0;
+    int force              = 0;
+    int sk_file_is_default = 0;
 #endif
     int allow_legacy = 1;
     int hint_ed25519 = 0;
@@ -1151,10 +1159,15 @@ main(int argc, char **argv)
         ed25519 = 1;
     }
     if (sk_file == NULL && action != ACTION_VERIFY) {
-        sk_file = sig_default_skfile(ed25519 != 0 ? SIG_DEFAULT_SKFILE : SIG_DEFAULT_SKFILE2);
-        if (action != ACTION_GENERATE && access(sk_file, F_OK) != 0) {
+        sk_file_is_default = 1;
+        sk_file            = sig_default_skfile(SIG_DEFAULT_SKFILE2);
+        legacy_sk_file     = sig_default_skfile(SIG_DEFAULT_SKFILE);
+        if (ed25519 != 0 || (action != ACTION_GENERATE && file_is_missing(sk_file) &&
+                             !file_is_missing(legacy_sk_file))) {
             free(sk_file);
-            sk_file = sig_default_skfile(SIG_DEFAULT_SKFILE);
+            sk_file = legacy_sk_file;
+        } else {
+            free(legacy_sk_file);
         }
     }
 #endif
@@ -1168,15 +1181,12 @@ main(int argc, char **argv)
             pk_file = ed25519 != 0 ? SIG_DEFAULT_PKFILE : SIG_DEFAULT_PKFILE2;
         }
         return generate(ed25519 != 0 ? KEYALG_ED25519 : KEYALG_SLHDSA, pk_file, sk_file, comment,
-                        force, unencrypted_key) != 0;
+                        force, unencrypted_key, sk_file_is_default) != 0;
     case ACTION_SIGN:
         if (message_file == NULL) {
             usage();
         }
-        seckey_struct = seckey_load_file(sk_file, NULL);
-        if (ed25519 != 0 && key_alg(seckey_struct->sig_alg) != KEYALG_ED25519) {
-            exit_msg("-E and -l require an Ed25519 key, but this is an SLH-DSA key");
-        }
+        seckey_struct = seckey_load_file(sk_file, NULL, ed25519);
         if (pk_file != NULL || pubkey_s != NULL) {
             pubkey_struct = pubkey_load(pk_file, pubkey_s);
             if (key_alg(pubkey_struct->sig_alg) != key_alg(seckey_struct->sig_alg)) {
@@ -1194,19 +1204,20 @@ main(int argc, char **argv)
         return sign_all(seckey_struct, pubkey_struct, message_file, (const char **) &argv[optind],
                         argc - optind, sig_file, comment, trusted_comment, sign_legacy) != 0;
     case ACTION_RECREATE_PK:
-        return recreate_pk(pk_file, sk_file, force) != 0;
+        return recreate_pk(pk_file, sk_file, force, ed25519) != 0;
     case ACTION_UPDATE_PASSWORD:
-        return update_password(sk_file, unencrypted_key) != 0;
+        return update_password(sk_file, unencrypted_key, ed25519) != 0;
 #endif
     case ACTION_VERIFY:
         if (message_file == NULL) {
             usage();
         }
         if (pk_file == NULL && pubkey_s == NULL) {
-            pk_file = SIG_DEFAULT_PKFILE;
-            if (access(SIG_DEFAULT_PKFILE2, F_OK) == 0) {
+            if (file_is_missing(SIG_DEFAULT_PKFILE2) && !file_is_missing(SIG_DEFAULT_PKFILE)) {
+                pk_file = SIG_DEFAULT_PKFILE;
+            } else {
                 pk_file      = SIG_DEFAULT_PKFILE2;
-                hint_ed25519 = access(SIG_DEFAULT_PKFILE, F_OK) == 0;
+                hint_ed25519 = quiet == 0 && access(SIG_DEFAULT_PKFILE, F_OK) == 0;
             }
         }
         pubkey_struct = pubkey_load(pk_file, pubkey_s);

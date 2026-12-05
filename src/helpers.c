@@ -204,6 +204,24 @@ fopen_create_useronly(const char *file)
 }
 
 int
+file_is_missing(const char *file)
+{
+#if defined(__unix__) || (defined(__APPLE__) && defined(__MACH__)) || defined(__HAIKU__)
+    struct stat st;
+
+    return lstat(file, &st) != 0 && errno == ENOENT;
+#else
+    FILE *fp;
+
+    if ((fp = fopen(file, "r")) == NULL) {
+        return errno == ENOENT;
+    }
+    fclose(fp);
+    return 0;
+#endif
+}
+
+int
 basedir_create_useronly(const char *file)
 {
     const char *basename;

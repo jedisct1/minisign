@@ -92,7 +92,7 @@ Or to include a comment in the signature, that will be verified and displayed wh
 
 $ `minisign` -Sm myfile.txt -t 'This comment will be signed as well'
 
-The secret key is loaded from `${MINISIGN_CONFIG_DIR}/minisign2.key`, `~/.minisign/minisign2.key`, or its path can be explicitly set with the `-s <path>` command-line switch. If there is no such file, or with `-E`, `minisign.key` is used instead.
+The secret key is loaded from `${MINISIGN_CONFIG_DIR}/minisign2.key`, `~/.minisign/minisign2.key`, or its path can be explicitly set with the `-s <path>` command-line switch. If there is no such file, or with `-E` or `-l`, `minisign.key` is used instead.
 
 Verifying a file
 

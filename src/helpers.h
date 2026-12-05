@@ -44,6 +44,8 @@ FILE *fopen_create_useronly(const char *file);
 
 int basedir_create_useronly(const char *file);
 
+int file_is_missing(const char *file);
+
 char *get_home_dir(void);
 
 #endif

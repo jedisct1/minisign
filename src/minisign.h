@@ -41,6 +41,11 @@ typedef struct KeynumPK_ {
     unsigned char pk[crypto_sign_PUBLICKEYBYTES];
 } KeynumPK;
 
+#    if crypto_sign_SECRETKEYBYTES != slhdsa_SECRETKEYBYTES || \
+        crypto_sign_PUBLICKEYBYTES != slhdsa_PUBLICKEYBYTES
+#        error Ed25519 and SLH-DSA keys are stored in the same structures
+#    endif
+
 typedef struct SeckeyStruct_ {
     unsigned char sig_alg[2];
     unsigned char kdf_alg[2];
