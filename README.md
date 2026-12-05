@@ -22,7 +22,6 @@ A dead simple tool to sign files and verify signatures.
   - [Verification of official releases](#verification-of-official-releases)
   - [Docker](#docker)
   - [Compatibility with signify](#compatibility-with-signify)
-  - [Signature determinism](#signature-determinism)
   - [Additional tools, libraries and implementations](#additional-tools-libraries-and-implementations)
 
 ## Overview
@@ -165,7 +164,7 @@ minisign -Vm file.txt -p minisign2.pub
 or with a public key directly:
 
 ```sh
-minisign -Vm file.txt -P RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3
+minisign -Vm file.txt -P U0ydTozIP3s57PgrY/1q9ZDA1h28+6Yg2Omth5KCXI18cSA/YcLZe3ks
 ```
 
 ## Verification of official releases
@@ -176,7 +175,7 @@ Tarballs and precompiled binaries from the project can be verified with the foll
 RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3
 ```
 
-Since version 2.0, they are also signed with an SLH-DSA key:
+Since version 2.0.0, they are also signed with an SLH-DSA key:
 
 ```text
 U0ydTozIP3s57PgrY/1q9ZDA1h28+6Yg2Omth5KCXI18cSA/YcLZe3ks
@@ -229,14 +228,6 @@ OQTDtJeciX9LF9hEbs1J1fzZHRdRhV4OTqcq0jTW9PXnrSSZlk1fbkE/5w==
 Minisign is compatible with [signify](https://www.openbsd.org/papers/bsdcan-signify.html), the OpenBSD signing tool. Signatures created with signify can be verified with minisign, and vice versa.
 
 This only applies to Ed25519 keys.
-
-## Signature determinism
-
-This implementation uses deterministic Ed25519 signatures, unless libsodium was compiled with the `ED25519_NONDETERMINISTIC` macro defined. This adds random noise to the computation of EdDSA nonces.
-
-Other implementations can choose to use non-deterministic signatures by default. They will remain fully interoperable with implementations using deterministic signatures.
-
-SLH-DSA signatures are always randomized, so signing the same file twice gives different signatures.
 
 ## Additional tools, libraries and implementations
 
