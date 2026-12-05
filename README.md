@@ -213,15 +213,6 @@ docker run -i --rm -v .:/minisign jedisct1/minisign \
 
 `-p minisign2.pub` may be omitted if the default name has been generated.
 
-The image can be verified with the following cosign public key:
-
-```text
------BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExjZWrlc6c58W7ZzmQnx6mugty99C
-OQTDtJeciX9LF9hEbs1J1fzZHRdRhV4OTqcq0jTW9PXnrSSZlk1fbkE/5w==
------END PUBLIC KEY-----
-```
-
 ## Additional tools, libraries and implementations
 
 [minizign](https://github.com/jedisct1/zig-minisign) is a reference implementation. This is where new features are going to be implemented first.
