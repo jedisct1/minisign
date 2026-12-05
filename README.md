@@ -66,24 +66,24 @@ Minisign is available in various package managers:
 1. With libsodium, dynamically linked:
 
 ```sh
-zig build -Doptimize=ReleaseSmall
+zig build --release=small
 ```
 
 2. With libsodium, statically linked:
 
 ```sh
-zig build -Doptimize=ReleaseSmall -Dstatic
+zig build --release=small -Dstatic
 ```
 
 3. Without libsodium (no dependencies required, easy to cross-compile):
 
 ```sh
-zig build -Doptimize=ReleaseSmall -Dwithout-libsodium
+zig build --release=small -Dwithout-libsodium
 ```
 
 The resulting binary can be found in `zig-out/bin/minisign`.
 
-For faster execution at the cost of larger binary size, you can replace `ReleaseSmall` with `ReleaseFast` in any of the above commands.
+For faster execution at the cost of larger binary size, you can replace `small` with `fast` in any of the above commands.
 
 WASI is not supported any more. If you need it, use [minizign](https://github.com/jedisct1/zig-minisign) instead.
 
