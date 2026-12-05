@@ -1,148 +1,138 @@
 const std = @import("std");
 const crypto = std.crypto;
 const mem = std.mem;
+const Blake2b = crypto.hash.blake2.Blake2b512;
 const Ed25519 = crypto.sign.Ed25519;
-const Io = std.Io;
+const scrypt = crypto.pwhash.scrypt;
 
-fn getIo() Io {
-    return Io.Threaded.global_single_threaded.io();
+fn randomBytes(buf: []u8) void {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    io.randomSecure(buf) catch @panic("CSPRNG unavailable");
 }
 
-fn secureRandom(buf: []u8) void {
-    getIo().randomSecure(buf) catch @panic("CSPRNG unavailable");
+fn bytes(pnt: ?[*]const u8, len: c_ulonglong) []const u8 {
+    return if (len == 0) &.{} else pnt.?[0..@intCast(len)];
 }
 
-export fn sodium_init() callconv(.c) c_int {
+export fn sodium_init() c_int {
     return 0;
 }
 
-export fn sodium_memzero(pnt: [*c]u8, len: usize) callconv(.c) void {
-    crypto.secureZero(u8, pnt[0..len]);
+export fn sodium_memzero(pnt: ?[*]u8, len: usize) void {
+    if (len > 0) crypto.secureZero(u8, pnt.?[0..len]);
 }
 
-export fn randombytes_buf(pnt: [*c]u8, len: usize) callconv(.c) void {
-    secureRandom(pnt[0..len]);
+export fn randombytes_buf(buf: [*]u8, len: usize) void {
+    randomBytes(buf[0..len]);
 }
 
-// Secrets are wiped when they are freed, so we have to remember how long they are.
 const malloc_header_len = 16;
 
-export fn sodium_malloc(len: usize) callconv(.c) ?*anyopaque {
+export fn sodium_malloc(len: usize) ?[*]u8 {
     const base: [*]u8 = @ptrCast(std.c.malloc(malloc_header_len +| len) orelse return null);
     mem.writeInt(usize, base[0..@sizeOf(usize)], len, .native);
     return base + malloc_header_len;
 }
 
-export fn sodium_free(pnt: ?*anyopaque) callconv(.c) void {
-    const data: [*]u8 = @ptrCast(pnt orelse return);
+export fn sodium_free(pnt: ?[*]u8) void {
+    const data = pnt orelse return;
     const base = data - malloc_header_len;
     crypto.secureZero(u8, data[0..mem.readInt(usize, base[0..@sizeOf(usize)], .native)]);
     std.c.free(base);
 }
 
 export fn crypto_pwhash_scryptsalsa208sha256(
-    out: [*c]u8,
+    out: [*]u8,
     outlen: c_ulonglong,
-    passwd: [*c]const u8,
+    passwd: [*]const u8,
     passwdlen: c_ulonglong,
-    salt: [*c]const u8,
+    salt: *const [32]u8,
     opslimit: c_ulonglong,
     memlimit: usize,
-) callconv(.c) c_int {
-    crypto.pwhash.scrypt.kdf(
+) c_int {
+    if (memlimit < 1024) return -1;
+    const params: scrypt.Params = .fromLimits(opslimit, memlimit);
+    if (params.r * params.p > std.math.maxInt(u30) / 128) return -1;
+    scrypt.kdf(
         std.heap.c_allocator,
         out[0..@intCast(outlen)],
         passwd[0..@intCast(passwdlen)],
-        salt[0..32],
-        crypto.pwhash.scrypt.Params.fromLimits(opslimit, memlimit),
+        salt,
+        params,
     ) catch return -1;
     return 0;
 }
 
-const Blake2bState = crypto.hash.blake2.Blake2b512;
-fn blake2bState(state_ptr: *anyopaque) *Blake2bState {
-    return @ptrFromInt(mem.alignForward(usize, @intFromPtr(state_ptr), @alignOf(Blake2bState)));
+const GenericHashState = extern struct { bytes: [512]u8 align(16) };
+
+fn blake2b(state: *GenericHashState) *Blake2b {
+    comptime std.debug.assert(@sizeOf(Blake2b) <= @sizeOf(GenericHashState));
+    return @ptrCast(state);
 }
 
 export fn crypto_generichash_init(
-    state: *anyopaque,
-    _: [*c]const u8,
-    _: usize,
+    state: *GenericHashState,
+    key: ?[*]const u8,
+    keylen: usize,
     outlen: usize,
 ) c_int {
-    blake2bState(state).* = crypto.hash.blake2.Blake2b512.init(.{ .expected_out_bits = outlen * 8 });
+    if (outlen == 0 or outlen > Blake2b.digest_length or keylen > Blake2b.key_length_max) return -1;
+    blake2b(state).* = .init(.{
+        .key = if (key) |k| k[0..keylen] else null,
+        .expected_out_bits = outlen * 8,
+    });
     return 0;
 }
 
-export fn crypto_generichash_update(
-    state: *anyopaque,
-    in: [*c]const u8,
-    inlen: c_ulonglong,
-) c_int {
-    blake2bState(state).update(in[0..@intCast(inlen)]);
+export fn crypto_generichash_update(state: *GenericHashState, in: ?[*]const u8, inlen: c_ulonglong) c_int {
+    blake2b(state).update(bytes(in, inlen));
     return 0;
 }
 
-export fn crypto_generichash_final(
-    state: *anyopaque,
-    out: [*c]u8,
-    outlen: usize,
-) c_int {
-    var h: [64]u8 = undefined;
-    blake2bState(state).final(&h);
+export fn crypto_generichash_final(state: *GenericHashState, out: [*]u8, outlen: usize) c_int {
+    defer crypto.secureZero(u8, &state.bytes);
+    if (outlen > Blake2b.digest_length) return -1;
+    var h = blake2b(state).finalResult();
+    defer crypto.secureZero(u8, &h);
     @memcpy(out[0..outlen], h[0..outlen]);
     return 0;
 }
 
-export fn crypto_sign_keypair(pk: [*c]u8, sk: [*c]u8) callconv(.c) c_int {
+export fn crypto_sign_keypair(pk: *[32]u8, sk: *[64]u8) c_int {
     var seed: [Ed25519.KeyPair.seed_length]u8 = undefined;
-    while (true) {
-        secureRandom(&seed);
-        const kp = Ed25519.KeyPair.generateDeterministic(seed) catch {
-            @branchHint(.unlikely);
-            continue;
-        };
-        crypto.secureZero(u8, &seed);
-        pk[0..32].* = kp.public_key.toBytes();
-        sk[0..64].* = kp.secret_key.toBytes();
-        return 0;
-    }
+    defer crypto.secureZero(u8, &seed);
+    randomBytes(&seed);
+    var kp = Ed25519.KeyPair.generateDeterministic(seed) catch return -1;
+    defer crypto.secureZero(u8, mem.asBytes(&kp));
+    pk.* = kp.public_key.toBytes();
+    sk.* = kp.secret_key.toBytes();
+    return 0;
 }
 
 export fn crypto_sign_detached(
-    sig_bytes: [*c]u8,
-    _: [*c]c_ulonglong,
-    m: [*c]const u8,
+    sig: *[64]u8,
+    siglen_p: ?*c_ulonglong,
+    m: ?[*]const u8,
     mlen: c_ulonglong,
-    sk_bytes: [*c]const u8,
-) callconv(.c) c_int {
-    const sk = Ed25519.SecretKey.fromBytes(sk_bytes[0..64].*) catch return -1;
-    const kp = Ed25519.KeyPair.fromSecretKey(sk) catch return -1;
+    sk: *const [64]u8,
+) c_int {
+    var kp = Ed25519.KeyPair.fromSecretKey(.{ .bytes = sk.* }) catch return -1;
+    defer crypto.secureZero(u8, mem.asBytes(&kp));
+
     var noise: [Ed25519.noise_length]u8 = undefined;
-    secureRandom(&noise);
-    const s = kp.sign(m[0..@intCast(mlen)], noise) catch return -1;
-    sig_bytes[0..64].* = s.toBytes();
+    randomBytes(&noise);
+    sig.* = (kp.sign(bytes(m, mlen), noise) catch return -1).toBytes();
+    if (siglen_p) |siglen| siglen.* = sig.len;
     return 0;
 }
 
 export fn crypto_sign_verify_detached(
-    sig_bytes: [*c]const u8,
-    m: [*c]const u8,
+    sig: *const [64]u8,
+    m: ?[*]const u8,
     mlen: c_ulonglong,
-    pk_bytes: [*c]const u8,
-) callconv(.c) c_int {
-    const pk = Ed25519.PublicKey.fromBytes(pk_bytes[0..32].*) catch return -1;
-    const sig = Ed25519.Signature.fromBytes(sig_bytes[0..64].*);
-    sig.verify(m[0..@intCast(mlen)], pk) catch return 1;
+    pk: *const [32]u8,
+) c_int {
+    const public_key = Ed25519.PublicKey.fromBytes(pk.*) catch return -1;
+    Ed25519.Signature.fromBytes(sig.*).verifyStrict(bytes(m, mlen), public_key) catch return -1;
     return 0;
-}
-
-export fn sodium_bin2hex(
-    hex: [*c]u8,
-    hex_maxlen: usize,
-    bin: [*c]const u8,
-    bin_len: usize,
-) callconv(.c) [*c]u8 {
-    _ = std.fmt.bufPrint(hex[0..hex_maxlen], "{x}", .{bin[0..bin_len]}) catch return null;
-    return hex;
 }

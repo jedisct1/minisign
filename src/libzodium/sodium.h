@@ -3,7 +3,6 @@
 #include <stddef.h>
 
 int sodium_init(void) __attribute__((warn_unused_result));
-;
 
 void sodium_memzero(void* const pnt, const size_t len);
 
@@ -30,7 +29,7 @@ __attribute__((nonnull));
 
 typedef struct crypto_generichash_state {
     unsigned char opaque[512];
-} crypto_generichash_state;
+} __attribute__((aligned(16))) crypto_generichash_state;
 
 #define crypto_generichash_BYTES_MAX 64U
 #define crypto_generichash_BYTES     32U
