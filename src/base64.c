@@ -100,7 +100,7 @@ bin_to_b64(char *const b64, const unsigned char *bin, size_t b64_maxlen, size_t 
 {
 #define B64_PAD '='
 
-    static const char b64chars[64] =
+    static const char b64chars[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     char *b64_w = b64;
 

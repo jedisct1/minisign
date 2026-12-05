@@ -44,7 +44,8 @@ usage(void)
         "minisign -S [-l] [-x sig_file] [-E | -s seckey_file] [-c untrusted_comment]\n"
         "            [-t trusted_comment] -m file [file ...]\n"
 #endif
-        "minisign -V [-H] [-x sig_file] [-p pubkey_file | -P pubkey] [-o] [-q] -m file\n"
+        "minisign -V [-H] [-x sig_file] [-p pubkey_file | -P pubkey] [-o] [-q] [-Q]\n"
+        "            -m file\n"
         "\n"
 #ifndef VERIFY_ONLY
         "-G                generate a new key pair\n"
@@ -55,7 +56,9 @@ usage(void)
 #endif
         "-V                verify that a signature is valid for a given file\n"
         "-H                require input to be prehashed\n"
+#ifndef VERIFY_ONLY
         "-l                sign using the legacy format\n"
+#endif
         "-m <file>         file to sign/verify\n"
         "-o                combined with -V, output the file content after verification\n"
         "-p <pubkey_file>  public key file (default: ./minisign2.pub or ./minisign.pub)\n"
@@ -72,7 +75,9 @@ usage(void)
 #endif
         "-q                quiet mode, suppress output\n"
         "-Q                pretty quiet mode, only print the trusted comment\n"
+#ifndef VERIFY_ONLY
         "-f                force. Combined with -G, overwrite a previous key pair\n"
+#endif
         "-v                display version number\n");
     exit(2);
 }
@@ -168,6 +173,9 @@ message_load_hashed(size_t *message_len, const char *message_file, SigFormat for
         exit_err(message_file);
     }
     if (message_fp != NULL) {
+        if (fseeko(fp, 0, SEEK_SET) != 0) {
+            exit_msg("-o can't be used when the message comes from a pipe");
+        }
         *message_fp = fp;
     } else {
         xfclose(fp);
@@ -219,9 +227,6 @@ output_file(FILE *fp, const char *message_file)
     unsigned char buf[65536U];
     size_t        n;
 
-    if (fseeko(fp, 0, SEEK_SET) != 0) {
-        exit_msg("-o can't be used when the message comes from a pipe");
-    }
     while ((n = fread(buf, 1U, sizeof buf, fp)) > 0U) {
         if (fwrite(buf, 1U, n, stdout) != n) {
             exit_err(message_file);
@@ -1028,6 +1033,7 @@ main(int argc, char **argv)
 #endif
     const char *sig_file     = NULL;
     const char *message_file = NULL;
+    char       *ed25519_sig_file;
 #ifndef VERIFY_ONLY
     const char *comment = NULL;
 #endif
@@ -1236,10 +1242,14 @@ main(int argc, char **argv)
         pubkey_struct = pubkey_load(pk_file, pubkey_s);
         if (sig_file == NULL || *sig_file == 0) {
             sig_file = append_sig_suffix(message_file, key_alg(pubkey_struct->sig_alg));
-            if (hint_ed25519 != 0 && access(sig_file, F_OK) != 0 &&
-                access(append_sig_suffix(message_file, KEYALG_ED25519), F_OK) == 0) {
-                fprintf(stderr, "To verify %s's Ed25519 signature, add -p " SIG_DEFAULT_PKFILE "\n",
-                        message_file);
+            if (hint_ed25519 != 0 && file_is_missing(sig_file)) {
+                ed25519_sig_file = append_sig_suffix(message_file, KEYALG_ED25519);
+                if (access(ed25519_sig_file, F_OK) == 0) {
+                    fprintf(stderr,
+                            "To verify %s's Ed25519 signature, add -p " SIG_DEFAULT_PKFILE "\n",
+                            message_file);
+                }
+                free(ed25519_sig_file);
             }
         }
         return verify(pubkey_struct, message_file, sig_file, quiet, output, allow_legacy,
