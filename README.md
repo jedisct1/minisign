@@ -34,7 +34,9 @@ Minisign is a tool to sign files and verify signatures. It's designed to be:
 - Minimal (focused on doing one thing well)
 - Cross-platform
 
-Minisign uses the [Ed25519](https://ed25519.cr.yp.to/) public-key signature system with small and fast signatures.
+Minisign uses [SLH-DSA](https://csrc.nist.gov/pubs/fips/205/final) signatures, that are expected to remain secure even if large quantum computers are built.
+
+[Ed25519](https://ed25519.cr.yp.to/) keys, with smaller and faster signatures, are also supported.
 
 ## Documentation
 
@@ -83,6 +85,8 @@ The resulting binary can be found in `zig-out/bin/minisign`.
 
 For faster execution at the cost of larger binary size, you can replace `ReleaseSmall` with `ReleaseFast` in any of the above commands.
 
+WASI is not supported any more. If you need it, use [minizign](https://github.com/jedisct1/zig-minisign) instead.
+
 ### Building with CMake and GCC or Clang
 
 **Dependencies:**
@@ -124,8 +128,17 @@ minisign -G
 
 This creates:
 
-- A public key (`minisign.pub` by default)
-- A password-protected secret key (`minisign.key` by default)
+- A public key (`minisign2.pub` by default)
+- A password-protected secret key (`~/.minisign/minisign2.key` by default)
+
+Minisign 0.12 and earlier can't verify signatures made with this key pair.
+If your users have not upgraded yet, create an Ed25519 key pair instead:
+
+```sh
+minisign -G -E
+```
+
+The files are then named `minisign.pub` and `minisign.key`, so you can have both kinds of keys.
 
 ### Signing Files
 
@@ -133,7 +146,9 @@ This creates:
 minisign -S -m file.txt
 ```
 
-This creates a signature file named `file.txt.minisig`.
+This creates a signature file named `file.txt.minisig2`, or `file.txt.minisig` with an Ed25519 key.
+
+If you have both kinds of keys, add `-E` to use the Ed25519 key.
 
 To add a trusted comment that will be verified:
 
@@ -144,7 +159,7 @@ minisign -S -m file.txt -t "Trusted comment here"
 ### Verifying Signatures
 
 ```sh
-minisign -Vm file.txt -p minisign.pub
+minisign -Vm file.txt -p minisign2.pub
 ```
 
 or with a public key directly:
@@ -173,26 +188,26 @@ Example of generating a key for the first time and then signing a local file:
 
 ```sh
 docker run -i --rm -v .:/minisign jedisct1/minisign \
-  -s minisign.key -G
+  -s minisign2.key -G
 ```
 
 ```sh
 docker run -i --rm -v .:/minisign jedisct1/minisign \
-  -s minisign.key -S -m files_to_sign
+  -s minisign2.key -S -m files_to_sign
 ```
 
-`-s minisign.key` creates and uses the secret key; the public key will be named `minisign.pub`.
+`-s minisign2.key` creates and uses the secret key; the public key will be named `minisign2.pub`.
 
-Important: create a backup and do not commit or share your generated private key file `minisign.key`.
+Important: create a backup and do not commit or share your generated private key file `minisign2.key`.
 
 Example of verifying a signature using the Docker image:
 
 ```sh
 docker run -i --rm -v .:/minisign jedisct1/minisign \
-  -Vm file_to_verify -p minisign.pub
+  -Vm file_to_verify -p minisign2.pub
 ```
 
-`-p minisign.pub` may be omitted if the default name has been generated.
+`-p minisign2.pub` may be omitted if the default name has been generated.
 
 The image can be verified with the following cosign public key:
 
@@ -207,11 +222,15 @@ OQTDtJeciX9LF9hEbs1J1fzZHRdRhV4OTqcq0jTW9PXnrSSZlk1fbkE/5w==
 
 Minisign is compatible with [signify](https://www.openbsd.org/papers/bsdcan-signify.html), the OpenBSD signing tool. Signatures created with signify can be verified with minisign, and vice versa.
 
+This only applies to Ed25519 keys.
+
 ## Signature Determinism
 
-This implementation uses deterministic signatures, unless libsodium was compiled with the `ED25519_NONDETERMINISTIC` macro defined. This adds random noise to the computation of EdDSA nonces.
+This implementation uses deterministic Ed25519 signatures, unless libsodium was compiled with the `ED25519_NONDETERMINISTIC` macro defined. This adds random noise to the computation of EdDSA nonces.
 
 Other implementations can choose to use non-deterministic signatures by default. They will remain fully interoperable with implementations using deterministic signatures.
+
+SLH-DSA signatures are always randomized, so signing the same file twice gives different signatures.
 
 ## Additional Tools, Libraries and Implementations
 

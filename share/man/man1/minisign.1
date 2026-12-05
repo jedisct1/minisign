@@ -1,22 +1,22 @@
 .\" generated with Ronn/v0.7.3
 .\" http://github.com/rtomayko/ronn/tree/0.7.3
 .
-.TH "MINISIGN" "1" "January 2026" "" ""
+.TH "MINISIGN" "1" "December 2026" "" ""
 .
 .SH "NAME"
 \fBminisign\fR \- A dead simple tool to sign files and verify signatures\.
 .
 .SH "SYNOPSIS"
-\fBminisign\fR \-G [\-f] [\-p pubkey_file] [\-s seckey_file] [\-W]
+\fBminisign\fR \-G [\-E] [\-f] [\-p pubkey_file] [\-s seckey_file] [\-W]
 .
 .P
-\fBminisign\fR \-R [\-s seckey_file] [\-p pubkey_file]
+\fBminisign\fR \-R [\-E | \-s seckey_file] [\-p pubkey_file]
 .
 .P
-\fBminisign\fR \-C [\-s seckey_file] [\-W]
+\fBminisign\fR \-C [\-E | \-s seckey_file] [\-W]
 .
 .P
-\fBminisign\fR \-S [\-l] [\-x sig_file] [\-s seckey_file] [\-c untrusted_comment] [\-t trusted_comment] \-m file [file \.\.\.]
+\fBminisign\fR \-S [\-l] [\-x sig_file] [\-E | \-s seckey_file] [\-c untrusted_comment] [\-t trusted_comment] \-m file [file \.\.\.]
 .
 .P
 \fBminisign\fR \-V [\-H] [\-x sig_file] [\-p pubkey_file | \-P pubkey] [\-o] [\-q] [\-Q] \-m file
@@ -25,7 +25,7 @@
 \fBMinisign\fR is a dead simple tool to sign files and verify signatures\.
 .
 .P
-It is portable, lightweight, and uses the highly secure Ed25519 \fIhttp://ed25519\.cr\.yp\.to/\fR public\-key signature system\.
+It is portable, lightweight, and uses SLH\-DSA signatures, that are expected to remain secure even if large quantum computers are built\. Ed25519 \fIhttp://ed25519\.cr\.yp\.to/\fR keys are also supported\.
 .
 .SH "OPTIONS"
 These options control the actions of \fBminisign\fR\.
@@ -51,12 +51,16 @@ Sign files
 Verify that a signature is valid for a given file
 .
 .TP
+\fB\-E\fR
+Use an Ed25519 key instead of an SLH\-DSA key\. Combined with \-G, creates an Ed25519 key pair\. Combined with \-S, \-R or \-C, uses the default Ed25519 secret key
+.
+.TP
 \fB\-H\fR
 Combined with \-V, requires the signature to be prehashed
 .
 .TP
 \fB\-l\fR
-Sign using the legacy format
+Sign using the legacy format\. This requires an Ed25519 key
 .
 .TP
 \fB\-m <file>\fR
@@ -68,7 +72,7 @@ Combined with \-V, output the file content after verification
 .
 .TP
 \fB\-p <pubkey_file>\fR
-Public key file (default: \./minisign\.pub)
+Public key file (default: \./minisign2\.pub or \./minisign\.pub)
 .
 .TP
 \fB\-P <pubkey>\fR
@@ -76,7 +80,7 @@ Public key, as a base64 string
 .
 .TP
 \fB\-s <seckey_file>\fR
-Secret key file (default: ~/\.minisign/minisign\.key)
+Secret key file (default: ~/\.minisign/minisign2\.key or ~/\.minisign/minisign\.key)
 .
 .TP
 \fB\-W\fR
@@ -84,7 +88,7 @@ Do not encrypt/decrypt the secret key with a password
 .
 .TP
 \fB\-x <sig_file>\fR
-Signature file (default: <file>\.minisig)
+Signature file (default: <file>\.minisig2, or <file>\.minisig with an Ed25519 key)
 .
 .TP
 \fB\-c <comment>\fR
@@ -117,7 +121,16 @@ Creating a key pair
 \fBminisign\fR \-G
 .
 .P
-The public key is printed and put into the \fBminisign\.pub\fR file\. The secret key is encrypted and saved as a file named \fB~/\.minisign/minisign\.key\fR\.
+The public key is printed and put into the \fBminisign2\.pub\fR file\. The secret key is encrypted and saved as a file named \fB~/\.minisign/minisign2\.key\fR\.
+.
+.P
+Minisign 0\.12 and earlier can\'t verify signatures made with this key pair\. To create an Ed25519 key pair, that works with all versions:
+.
+.P
+\fBminisign\fR \-G \-E
+.
+.P
+The files are then named \fBminisign\.pub\fR and \fB~/\.minisign/minisign\.key\fR\.
 .
 .P
 Signing files
@@ -132,7 +145,7 @@ Or to include a comment in the signature, that will be verified and displayed wh
 $ \fBminisign\fR \-Sm myfile\.txt \-t \'This comment will be signed as well\'
 .
 .P
-The secret key is loaded from \fB${MINISIGN_CONFIG_DIR}/minisign\.key\fR, \fB~/\.minisign/minisign\.key\fR, or its path can be explicitly set with the \fB\-s <path>\fR command\-line switch\.
+The secret key is loaded from \fB${MINISIGN_CONFIG_DIR}/minisign2\.key\fR, \fB~/\.minisign/minisign2\.key\fR, or its path can be explicitly set with the \fB\-s <path>\fR command\-line switch\. If there is no such file, or with \fB\-E\fR, \fBminisign\.key\fR is used instead\.
 .
 .P
 Verifying a file
@@ -144,13 +157,13 @@ $ \fBminisign\fR \-Vm myfile\.txt \-P <pubkey>
 or
 .
 .P
-$ \fBminisign\fR \-Vm myfile\.txt \-p minisign\.pub
+$ \fBminisign\fR \-Vm myfile\.txt \-p minisign2\.pub
 .
 .P
-This requires the signature \fBmyfile\.txt\.minisig\fR to be present in the same directory\.
+This requires the signature \fBmyfile\.txt\.minisig2\fR (or \fBmyfile\.txt\.minisig\fR with an Ed25519 key) to be present in the same directory\.
 .
 .P
-The public key can either reside in a file (\fB\./minisign\.pub\fR by default) or be directly specified on the command line\.
+The public key can either reside in a file (\fB\./minisign2\.pub\fR or \fB\./minisign\.pub\fR by default) or be directly specified on the command line\.
 .
 .SH "NOTES"
 Signature files include an untrusted comment line that can be freely modified even after the signature is created\.
@@ -162,7 +175,7 @@ They also include a second comment line that cannot be modified without the secr
 Trusted comments can be used to add instructions or application\-specific metadata such as the intended file name, timestamps, resource identifiers, or version numbers to prevent downgrade attacks\.
 .
 .P
-OpenBSD\'s \fBsignify(1)\fR is conceptually similar to Minisign\. Minisign creates signatures that can be verified by \fBsignify\fR; however, signatures created by \fBsignify\fR cannot be verified with Minisign because Minisign expects a trusted comment section to be present\. Trusted comments are crucial for describing what has been signed, in addition to merely confirming that a signature exists\.
+OpenBSD\'s \fBsignify(1)\fR is conceptually similar to Minisign\. Minisign creates signatures that can be verified by \fBsignify\fR when using an Ed25519 key; however, signatures created by \fBsignify\fR cannot be verified with Minisign because Minisign expects a trusted comment section to be present\. Trusted comments are crucial for describing what has been signed, in addition to merely confirming that a signature exists\.
 .
 .SH "AUTHOR"
 Frank Denis (github [at] pureftpd [dot] org)
