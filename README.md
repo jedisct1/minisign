@@ -21,7 +21,6 @@ A dead simple tool to sign files and verify signatures.
     - [Verifying signatures](#verifying-signatures)
   - [Verification of official releases](#verification-of-official-releases)
   - [Docker](#docker)
-  - [Compatibility with signify](#compatibility-with-signify)
   - [Additional tools, libraries and implementations](#additional-tools-libraries-and-implementations)
 
 ## Overview
@@ -222,12 +221,6 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExjZWrlc6c58W7ZzmQnx6mugty99C
 OQTDtJeciX9LF9hEbs1J1fzZHRdRhV4OTqcq0jTW9PXnrSSZlk1fbkE/5w==
 -----END PUBLIC KEY-----
 ```
-
-## Compatibility with signify
-
-Minisign is compatible with [signify](https://www.openbsd.org/papers/bsdcan-signify.html), the OpenBSD signing tool. Signatures created with signify can be verified with minisign, and vice versa.
-
-This only applies to Ed25519 keys.
 
 ## Additional tools, libraries and implementations
 
