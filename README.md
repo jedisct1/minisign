@@ -12,18 +12,18 @@ A dead simple tool to sign files and verify signatures.
   - [Overview](#overview)
   - [Documentation](#documentation)
   - [Installation](#installation)
-    - [Prebuilt Packages](#prebuilt-packages)
+    - [Prebuilt packages](#prebuilt-packages)
     - [Building with Zig](#building-with-zig)
-    - [Building with CMake and GCC or Clang](#building-with-cmake-and-gcc-or-clang)
+    - [Building with cmake and gcc or clang](#building-with-cmake-and-gcc-or-clang)
   - [Usage](#usage)
-    - [Generating a Key Pair](#generating-a-key-pair)
-    - [Signing Files](#signing-files)
-    - [Verifying Signatures](#verifying-signatures)
-  - [Verification of Official Releases](#verification-of-official-releases)
+    - [Generating a key pair](#generating-a-key-pair)
+    - [Signing files](#signing-files)
+    - [Verifying signatures](#verifying-signatures)
+  - [Verification of official releases](#verification-of-official-releases)
   - [Docker](#docker)
-  - [Compatibility with Signify](#compatibility-with-signify)
-  - [Signature Determinism](#signature-determinism)
-  - [Additional Tools, Libraries and Implementations](#additional-tools-libraries-and-implementations)
+  - [Compatibility with signify](#compatibility-with-signify)
+  - [Signature determinism](#signature-determinism)
+  - [Additional tools, libraries and implementations](#additional-tools-libraries-and-implementations)
 
 ## Overview
 
@@ -44,7 +44,7 @@ For comprehensive documentation, please refer to the [Minisign documentation](ht
 
 ## Installation
 
-### Prebuilt Packages
+### Prebuilt packages
 
 Minisign is available in various package managers:
 
@@ -75,7 +75,7 @@ zig build -Doptimize=ReleaseSmall
 zig build -Doptimize=ReleaseSmall -Dstatic
 ```
 
-3. Without libsodium (no dependencies required):
+3. Without libsodium (no dependencies required, easy to cross-compile):
 
 ```sh
 zig build -Doptimize=ReleaseSmall -Dwithout-libsodium
@@ -87,7 +87,7 @@ For faster execution at the cost of larger binary size, you can replace `Release
 
 WASI is not supported any more. If you need it, use [minizign](https://github.com/jedisct1/zig-minisign) instead.
 
-### Building with CMake and GCC or Clang
+### Building with cmake and gcc or clang
 
 **Dependencies:**
 
@@ -120,7 +120,7 @@ cmake -D BUILD_STATIC_EXECUTABLES=1 ..
 
 ## Usage
 
-### Generating a Key Pair
+### Generating a key pair
 
 ```sh
 minisign -G
@@ -140,7 +140,7 @@ minisign -G -E
 
 The files are then named `minisign.pub` and `minisign.key`, so you can have both kinds of keys.
 
-### Signing Files
+### Signing files
 
 ```sh
 minisign -S -m file.txt
@@ -156,7 +156,7 @@ To add a trusted comment that will be verified:
 minisign -S -m file.txt -t "Trusted comment here"
 ```
 
-### Verifying Signatures
+### Verifying signatures
 
 ```sh
 minisign -Vm file.txt -p minisign2.pub
@@ -168,7 +168,7 @@ or with a public key directly:
 minisign -Vm file.txt -P RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3
 ```
 
-## Verification of Official Releases
+## Verification of official releases
 
 Tarballs and precompiled binaries from the project can be verified with the following public key:
 
@@ -224,13 +224,13 @@ OQTDtJeciX9LF9hEbs1J1fzZHRdRhV4OTqcq0jTW9PXnrSSZlk1fbkE/5w==
 -----END PUBLIC KEY-----
 ```
 
-## Compatibility with Signify
+## Compatibility with signify
 
 Minisign is compatible with [signify](https://www.openbsd.org/papers/bsdcan-signify.html), the OpenBSD signing tool. Signatures created with signify can be verified with minisign, and vice versa.
 
 This only applies to Ed25519 keys.
 
-## Signature Determinism
+## Signature determinism
 
 This implementation uses deterministic Ed25519 signatures, unless libsodium was compiled with the `ED25519_NONDETERMINISTIC` macro defined. This adds random noise to the computation of EdDSA nonces.
 
@@ -238,11 +238,12 @@ Other implementations can choose to use non-deterministic signatures by default.
 
 SLH-DSA signatures are always randomized, so signing the same file twice gives different signatures.
 
-## Additional Tools, Libraries and Implementations
+## Additional tools, libraries and implementations
 
-[minizign](https://github.com/jedisct1/zig-minisign) is now the recommended implementation. This is where new features are going to be implemented.
+[minizign](https://github.com/jedisct1/zig-minisign) is a reference implementation. This is where new features are going to be implemented first.
 
 Other tools and libraries:
+
 - [minisign-misc](https://github.com/JayBrown/minisign-misc) - Set of workflows and scripts for macOS to verify and sign files
 - [go-minisign](https://github.com/jedisct1/go-minisign) - Go module to verify Minisign signatures
 - [rust-minisign](https://github.com/jedisct1/rust-minisign) - Minisign library in pure Rust
