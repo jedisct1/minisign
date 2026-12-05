@@ -63,11 +63,11 @@ export fn crypto_pwhash_scryptsalsa208sha256(
     return 0;
 }
 
-const GenericHashState = extern struct { bytes: [512]u8 align(16) };
+const GenericHashState = [512]u8;
 
 fn blake2b(state: *GenericHashState) *Blake2b {
-    comptime std.debug.assert(@sizeOf(Blake2b) <= @sizeOf(GenericHashState));
-    return @ptrCast(state);
+    comptime std.debug.assert(@sizeOf(Blake2b) + @alignOf(Blake2b) - 1 <= @sizeOf(GenericHashState));
+    return @ptrFromInt(mem.alignForward(usize, @intFromPtr(state), @alignOf(Blake2b)));
 }
 
 export fn crypto_generichash_init(
@@ -90,7 +90,7 @@ export fn crypto_generichash_update(state: *GenericHashState, in: ?[*]const u8, 
 }
 
 export fn crypto_generichash_final(state: *GenericHashState, out: [*]u8, outlen: usize) c_int {
-    defer crypto.secureZero(u8, &state.bytes);
+    defer crypto.secureZero(u8, state);
     if (outlen > Blake2b.digest_length) return -1;
     var h = blake2b(state).finalResult();
     defer crypto.secureZero(u8, &h);
