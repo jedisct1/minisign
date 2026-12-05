@@ -176,6 +176,12 @@ Tarballs and precompiled binaries from the project can be verified with the foll
 RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3
 ```
 
+Since version 2.0, they are also signed with an SLH-DSA key:
+
+```text
+U0ydTozIP3s57PgrY/1q9ZDA1h28+6Yg2Omth5KCXI18cSA/YcLZe3ks
+```
+
 ## Docker
 
 Minisign is available as a Docker image:
