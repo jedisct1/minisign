@@ -143,7 +143,7 @@ key_alg(const unsigned char sig_alg[2])
 
 static unsigned char *
 message_load_hashed(size_t *message_len, const char *message_file, SigFormat format,
-                    const char *trusted_comment)
+                    const char *trusted_comment, FILE **message_fp)
 {
     crypto_generichash_state hs;
     slhdsa_sha256_state      hs_sha256;
@@ -167,7 +167,11 @@ message_load_hashed(size_t *message_len, const char *message_file, SigFormat for
     if (!feof(fp)) {
         exit_err(message_file);
     }
-    xfclose(fp);
+    if (message_fp != NULL) {
+        *message_fp = fp;
+    } else {
+        xfclose(fp);
+    }
     if (format == SIGFMT_SLHDSA) {
         *message_len = 32U + strlen(trusted_comment);
         message      = xmalloc(*message_len);
@@ -183,14 +187,14 @@ message_load_hashed(size_t *message_len, const char *message_file, SigFormat for
 
 static unsigned char *
 message_load(size_t *message_len, const char *message_file, SigFormat format,
-             const char *trusted_comment)
+             const char *trusted_comment, FILE **message_fp)
 {
     FILE          *fp;
     unsigned char *message;
     off_t          message_len_;
 
     if (format != SIGFMT_ED25519) {
-        return message_load_hashed(message_len, message_file, format, trusted_comment);
+        return message_load_hashed(message_len, message_file, format, trusted_comment, message_fp);
     }
     if ((fp = fopen(message_file, "rb")) == NULL || fseeko(fp, 0, SEEK_END) != 0 ||
         (message_len_ = ftello(fp)) == (off_t) -1) {
@@ -210,14 +214,13 @@ message_load(size_t *message_len, const char *message_file, SigFormat format,
 }
 
 static int
-output_file(const char *message_file)
+output_file(FILE *fp, const char *message_file)
 {
     unsigned char buf[65536U];
-    FILE         *fp;
     size_t        n;
 
-    if ((fp = fopen(message_file, "rb")) == NULL) {
-        exit_err(message_file);
+    if (fseeko(fp, 0, SEEK_SET) != 0) {
+        exit_msg("-o can't be used when the message comes from a pipe");
     }
     while ((n = fread(buf, 1U, sizeof buf, fp)) > 0U) {
         if (fwrite(buf, 1U, n, stdout) != n) {
@@ -569,7 +572,8 @@ verify(PubkeyStruct *pubkey_struct, const char *message_file, const char *sig_fi
 {
     char           trusted_comment[TRUSTEDCOMMENTMAXBYTES];
     unsigned char  global_sig[crypto_sign_BYTES];
-    FILE          *info_fp = stdout;
+    FILE          *info_fp    = stdout;
+    FILE          *message_fp = NULL;
     unsigned char *sig_and_trusted_comment;
     SigStruct     *sig_struct;
     unsigned char *message;
@@ -608,7 +612,12 @@ verify(PubkeyStruct *pubkey_struct, const char *message_file, const char *sig_fi
                 le64_load(pubkey_struct->keynum_pk.keynum));
         exit(1);
     }
-    message = message_load(&message_len, message_file, format, trusted_comment);
+    /*
+     * -o must not reopen the path, which may point to a different file by now.
+     * Legacy signatures print the bytes they verified, other formats read the same open file again.
+     */
+    message = message_load(&message_len, message_file, format, trusted_comment,
+                           output != 0 ? &message_fp : NULL);
     if (verify_detached(format, sig_struct->sig, message, message_len,
                         pubkey_struct->keynum_pk.pk) != 0) {
         if (quiet == 0) {
@@ -616,7 +625,6 @@ verify(PubkeyStruct *pubkey_struct, const char *message_file, const char *sig_fi
         }
         exit(1);
     }
-    free(message);
 
     if (format != SIGFMT_SLHDSA) {
         trusted_comment_len     = strlen(trusted_comment);
@@ -643,9 +651,14 @@ verify(PubkeyStruct *pubkey_struct, const char *message_file, const char *sig_fi
     } else if (quiet == 2) {
         fprintf(info_fp, "%s\n", trusted_comment);
     }
-    if (output != 0 && output_file(message_file) != 0) {
+    if (output != 0 && format == SIGFMT_ED25519 &&
+        (fwrite(message, 1U, message_len, stdout) != message_len || fflush(stdout) != 0)) {
+        exit_err(message_file);
+    }
+    if (message_fp != NULL && output_file(message_fp, message_file) != 0) {
         exit(2);
     }
+    free(message);
     return 0;
 }
 
@@ -711,7 +724,7 @@ sign(SeckeyStruct *seckey_struct, PubkeyStruct *pubkey_struct, const char *messa
     if (trusted_comment_len > TRUSTEDCOMMENTMAXBYTES - sizeof TRUSTED_COMMENT_PREFIX - 2U) {
         exit_msg("Trusted comment too long");
     }
-    message = message_load(&message_len, message_file, format, trusted_comment);
+    message = message_load(&message_len, message_file, format, trusted_comment, NULL);
     memcpy(sig_struct.sig_alg, sig_alg, sizeof sig_struct.sig_alg);
     memcpy(sig_struct.keynum, seckey_struct->keynum_sk.keynum, sizeof sig_struct.keynum);
     if (format == SIGFMT_SLHDSA) {

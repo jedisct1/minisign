@@ -45,7 +45,8 @@ These options control the actions of `minisign`.
 - `-m <file>`:
   File to sign/verify
 - `-o`:
-  Combined with -V, output the file content after verification
+  Combined with -V, output the file content after verification.
+  The file may be read again for that, so it can't be a pipe, and it must not be writable by anyone you don't trust.
 - `-p <pubkey_file>`:
   Public key file (default: ./minisign2.pub or ./minisign.pub)
 - `-P <pubkey>`:
