@@ -42,20 +42,17 @@
         >Download source code</a
       >
       <a
-        href="https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-macos.zip"
+        href="https://github.com/jedisct1/minisign/releases/download/2.0.0/minisign-2.0.0-macos.zip"
         class="btn"
-        >Download OSX binary</a
+        >Download macOS binary</a
       >
       <a
-        href="https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz"
+        href="https://github.com/jedisct1/minisign/releases/download/2.0.0/minisign-2.0.0-linux.tar.gz"
         class="btn"
         >Download Linux binary</a
       >
-      <a href="https://wasmer.io/package/jedisct1/minisign" class="btn"
-        >Download WebAssembly binary</a
-      >
       <a
-        href="https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip"
+        href="https://github.com/jedisct1/minisign/releases/download/2.0.0/minisign-2.0.0-win64.zip"
         class="btn"
         >Download Windows binary</a
       >
@@ -71,9 +68,14 @@
       <p>Minisign is a dead simple tool to sign files and verify signatures.</p>
 
       <p>
-        It is portable, lightweight, and uses the highly secure
-        <a href="https://ed25519.cr.yp.to/" target="blank">Ed25519</a>
-        public-key signature system.
+        It is portable, lightweight, and uses
+        <a href="https://csrc.nist.gov/pubs/fips/205/final" target="blank"
+          >SLH-DSA</a
+        >
+        signatures, which are expected to remain secure even if large quantum
+        computers are built.
+        <a href="https://ed25519.cr.yp.to/" target="blank">Ed25519</a> keys,
+        with smaller and faster signatures, are also supported.
       </p>
 
       <h2>
@@ -91,8 +93,24 @@
 
       <p>
         The public key is printed and put into the
-        <code>minisign.pub</code> file. The secret key is encrypted and saved as
-        a file named <code>~/.minisign/minisign.key</code>.
+        <code>minisign2.pub</code> file.
+        The secret key is encrypted and saved as a file named
+        <code>~/.minisign/minisign2.key</code>.
+      </p>
+
+      <p>
+        Minisign 0.12 and earlier can't verify signatures made with this key
+        pair.
+        To create an Ed25519 key pair, which works with all versions:
+      </p>
+
+      <pre><code>$ minisign -G -E
+</code></pre>
+
+      <p>
+        The files are then named <code>minisign.pub</code> and
+        <code>~/.minisign/minisign.key</code>, so both kinds of key pairs can
+        live side by side.
       </p>
 
       <h2>
@@ -116,11 +134,24 @@
       <pre><code>$ minisign -Sm myfile.txt -t 'This comment will be signed as well'
 </code></pre>
 
-      <p>The signature is put into <code>myfile.txt.minisig</code>.</p>
+      <p>
+        The signature is put into <code>myfile.txt.minisig2</code>, or
+        <code>myfile.txt.minisig</code> with an Ed25519 key.
+      </p>
 
       <p>Multiple files can also be signed at once:</p>
 
       <pre><code>$ minisign -Sm file1.txt file2.txt *.jpg
+</code></pre>
+
+      <p>
+        The secret key is read from <code>~/.minisign/minisign2.key</code>, or
+        from <code>~/.minisign/minisign.key</code> if there is no
+        <code>minisign2.key</code> file.
+        If you have both, add <code>-E</code> to sign with the Ed25519 key:
+      </p>
+
+      <pre><code>$ minisign -E -Sm myfile.txt
 </code></pre>
 
       <h2>
@@ -133,22 +164,33 @@
         >Verifying a file
       </h2>
 
-      <pre><code>$ minisign -Vm myfile.txt -P RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3
+      <pre><code>$ minisign -Vm myfile.txt -P U0ydTozIP3s57PgrY/1q9ZDA1h28+6Yg2Omth5KCXI18cSA/YcLZe3ks
 </code></pre>
 
       <p>or</p>
 
-      <pre><code>$ minisign -Vm myfile.txt -p signature.pub
+      <pre><code>$ minisign -Vm myfile.txt -p minisign2.pub
 </code></pre>
 
       <p>
-        This requires the signature <code>myfile.txt.minisig</code> to be
-        present in the same directory.
+        This requires the signature <code>myfile.txt.minisig2</code> to be
+        present in the same directory, or <code>myfile.txt.minisig</code> if the
+        public key is an Ed25519 key.
+        Another signature file can be given with <code>-x</code>.
       </p>
 
       <p>
-        The public key can either reside in a file (<code>./minisign.pub</code>
-        by default) or be directly specified on the command line.
+        The public key can either reside in a file or be directly specified on
+        the command line.
+        Without <code>-p</code> or <code>-P</code>,
+        <code>./minisign2.pub</code> is used, or <code>./minisign.pub</code> if
+        there is no <code>minisign2.pub</code> file.
+      </p>
+
+      <p>
+        A public key can only verify signatures made with the same kind of key.
+        To verify an Ed25519 signature when <code>minisign2.pub</code> is also
+        present, add <code>-p minisign.pub</code>.
       </p>
 
       <h2>
@@ -159,32 +201,36 @@
 
       <pre><code>
 Usage:
-minisign -G [-f] [-p pubkey_file] [-s seckey_file] [-W]
-minisign -R [-s seckey_file] [-p pubkey_file]
-minisign -C [-s seckey_file] [-W]
-minisign -S [-l] [-x sig_file] [-s seckey_file] [-c untrusted_comment] [-t trusted_comment] -m file [file ...]
-minisign -V [-H] [-x sig_file] [-p pubkey_file | -P pubkey] [-o] [-q] -m file
+minisign -G [-E] [-f] [-p pubkey_file] [-s seckey_file] [-W]
+minisign -R [-E | -s seckey_file] [-p pubkey_file]
+minisign -C [-E | -s seckey_file] [-W]
+minisign -S [-l] [-x sig_file] [-E | -s seckey_file] [-c untrusted_comment]
+            [-t trusted_comment] -m file [file ...]
+minisign -V [-H] [-x sig_file] [-p pubkey_file | -P pubkey] [-o] [-q] [-Q]
+            -m file
 
--G generate a new key pair
--R recreate a public key file from a secret key file
--C change/remove the password of the secret key
--S sign files
--V verify that a signature is valid for a given file
--H require input to be prehashed
--l sign using the legacy format
--m &lt;file&gt; file to sign/verify
--o combined with -V, output the file content after verification
--p &lt;pubkey_file&gt; public key file (default: ./minisign.pub)
--P &lt;pubkey&gt; public key, as a base64 string
--s &lt;seckey_file&gt; secret key file (default: ~/.minisign/minisign.key)
--W do not encrypt/decrypt the secret key with a password
--x &lt;sigfile&gt; signature file (default: &lt;file&gt;.minisig)
--c &lt;comment&gt; add a one-line untrusted comment
--t &lt;comment&gt; add a one-line trusted comment
--q quiet mode, suppress output
--Q pretty quiet mode, only print the trusted comment
--f force. Combined with -G, overwrite a previous key pair
--v display version number
+-G                generate a new key pair
+-R                recreate a public key file from a secret key file
+-C                change/remove the password of the secret key
+-S                sign files
+-E                use an Ed25519 key instead of an SLH-DSA key
+-V                verify that a signature is valid for a given file
+-H                require input to be prehashed
+-l                sign using the legacy format
+-m &lt;file&gt;         file to sign/verify
+-o                combined with -V, output the file content after verification
+-p &lt;pubkey_file&gt;  public key file (default: ./minisign2.pub or ./minisign.pub)
+-P &lt;pubkey&gt;       public key, as a base64 string
+-s &lt;seckey_file&gt;  secret key file (default: ~/.minisign/minisign2.key or
+                  ~/.minisign/minisign.key)
+-W                do not encrypt/decrypt the secret key with a password
+-x &lt;sigfile&gt;      signature file (default: &lt;file&gt;.minisig2 or &lt;file&gt;.minisig)
+-c &lt;comment&gt;      add a one-line untrusted comment
+-t &lt;comment&gt;      add a one-line trusted comment
+-q                quiet mode, suppress output
+-Q                pretty quiet mode, only print the trusted comment
+-f                force. Combined with -G, overwrite a previous key pair
+-v                display version number
 </code></pre>
 
       <h2>
@@ -214,16 +260,6 @@ minisign -V [-H] [-x sig_file] [-p pubkey_file | -P pubkey] [-o] [-q] -m file
       </p>
 
       <p>
-        OpenBSD's
-        <a href="https://man.openbsd.org/signify"><code>signify(1)</code></a>
-        is conceptually similar to Minisign.
-        <br />
-        Minisign creates signatures that can be verified by
-        <code>signify</code>; however, signatures created by
-        <code>signify</code>
-        cannot be verified with Minisign because Minisign expects a trusted
-        comment section to be present.
-        <br />
         Trusted comments are crucial for describing what has been signed, in
         addition to merely confirming that a signature exists.
       </p>
@@ -242,21 +278,39 @@ minisign -V [-H] [-x sig_file] [-p pubkey_file | -P pubkey] [-o] [-q] -m file
       <p>Dependencies:</p>
       <ul>
         <li><a href="http://doc.libsodium.org/">libsodium</a> (optional)</li>
+        <li><a href="https://ziglang.org">Zig</a> 0.17.0 or later</li>
       </ul>
 
       <p>Compilation:</p>
       <ul>
         <li>
-          With libsodium:
-          <pre><code>$ zig build -Doptimize=ReleaseSmall</code></pre>
+          With libsodium, dynamically linked:
+          <pre><code>$ zig build --release=small</code></pre>
         </li>
         <li>
-          Without libsodium:
-          <pre><code>$ zig build -Doptimize=ReleaseSmall -Dwithout-libsodium</code></pre>
+          With libsodium, statically linked:
+          <pre><code>$ zig build --release=small -Dstatic</code></pre>
+        </li>
+        <li>
+          Without libsodium (no dependencies required, easy to cross-compile):
+          <pre><code>$ zig build --release=small -Dwithout-libsodium</code></pre>
         </li>
       </ul>
 
-      <h3>Using Cmake</h3>
+      <p>
+        The resulting binary can be found in <code>zig-out/bin/minisign</code>.
+        For faster execution at the cost of a larger binary, replace
+        <code>small</code> with <code>fast</code> in any of these commands.
+      </p>
+
+      <p>
+        WASI is not supported any more.
+        If you need it, use
+        <a href="https://github.com/jedisct1/zig-minisign">minizign</a>
+        instead.
+      </p>
+
+      <h3>Using CMake</h3>
       <p>Dependencies</p>
       <ul>
         <li><a href="http://doc.libsodium.org/">libsodium</a></li>
@@ -274,6 +328,13 @@ $ cmake ..
 $ make
 # make install</code></pre>
 
+      <p>
+        Use <code>cmake -D STATIC_LIBSODIUM=1 ..</code> instead of
+        <code>cmake ..</code> to link libsodium statically, or
+        <code>cmake -D BUILD_STATIC_EXECUTABLES=1 ..</code> to build a fully
+        static binary on platforms that support it.
+      </p>
+
       <h2>
         <a
           id="pre-hashing"
@@ -290,7 +351,8 @@ $ make
       </p>
 
       <p>
-        Signatures that are not pre-hashed can be rejected with the -H switch.
+        Signatures that are not pre-hashed only exist for Ed25519 keys, and can
+        be rejected with the <code>-H</code> switch.
         Support for these legacy signatures will eventually be removed.
       </p>
 
@@ -304,9 +366,11 @@ $ make
         >Signature format
       </h2>
 
+      <h3>Ed25519 signatures (<code>.minisig</code> files)</h3>
+
       <pre><code>untrusted comment: &lt;arbitrary text&gt;
 base64(&lt;signature_algorithm&gt; || &lt;key_id&gt; || &lt;signature&gt;)
-trusted_comment: &lt;arbitrary text&gt;
+trusted comment: &lt;arbitrary text&gt;
 base64(&lt;global_signature&gt;)
 </code></pre>
 
@@ -335,6 +399,30 @@ base64(&lt;global_signature&gt;)
         the legacy one is optional and should not be done by default.
       </p>
 
+      <h3>SLH-DSA signatures (<code>.minisig2</code> files)</h3>
+
+      <pre><code>untrusted comment: &lt;arbitrary text&gt;
+base64(&lt;signature_algorithm&gt; || &lt;key_id&gt; || &lt;signature&gt;)
+trusted comment: &lt;arbitrary text&gt;
+</code></pre>
+
+      <ul>
+        <li><code>signature_algorithm</code>: <code>SL</code></li>
+        <li><code>key_id</code>: 8 random bytes, matching the public key</li>
+        <li>
+          <code>signature</code>:
+          <code
+            >slh-dsa-sha2-128s(SHA-256(&lt;file data&gt;) ||
+            &lt;trusted_comment&gt;)</code
+          >, with <code>minisign</code> as the context string
+        </li>
+      </ul>
+
+      <p>
+        The trusted comment is covered by the signature itself, so there is no
+        global signature line.
+      </p>
+
       <h2>
         <a
           id="public-key-format"
@@ -350,10 +438,17 @@ base64(&lt;signature_algorithm&gt; || &lt;key_id&gt; || &lt;public_key&gt;)
 </code></pre>
 
       <ul>
-        <li><code>signature_algorithm</code>: <code>Ed</code></li>
+        <li>
+          <code>signature_algorithm</code>: <code>Ed</code> or <code>SL</code>
+        </li>
         <li><code>key_id</code>: 8 random bytes</li>
-        <li><code>public_key</code>: Ed25519 public key</li>
+        <li><code>public_key</code>: Ed25519 or SLH-DSA public key, 32 bytes</li>
       </ul>
+
+      <p>
+        Ed25519 public keys start with <code>RW</code>, and SLH-DSA public keys
+        start with <code>U0</code>.
+      </p>
 
       <h2>
         <a
@@ -371,7 +466,9 @@ base64(&lt;signature_algorithm&gt; || &lt;kdf_algorithm&gt; || &lt;cksum_algorit
 </code></pre>
 
       <ul>
-        <li><code>signature_algorithm</code>: <code>Ed</code></li>
+        <li>
+          <code>signature_algorithm</code>: <code>Ed</code> or <code>SL</code>
+        </li>
         <li><code>kdf_algorithm</code>: <code>Sc</code></li>
         <li><code>cksum_algorithm</code>: <code>B2</code></li>
         <li><code>kdf_salt</code>: 32 random bytes</li>
@@ -391,8 +488,8 @@ base64(&lt;signature_algorithm&gt; || &lt;kdf_algorithm&gt; || &lt;cksum_algorit
           >, 104 bytes
         </li>
         <li><code>key_id</code>: 8 random bytes</li>
-        <li><code>secret_key</code>: Ed25519 secret key</li>
-        <li><code>public_key</code>: Ed25519 public key</li>
+        <li><code>secret_key</code>: Ed25519 or SLH-DSA secret key, 32 bytes</li>
+        <li><code>public_key</code>: Ed25519 or SLH-DSA public key, 32 bytes</li>
         <li>
           <code>checksum</code>:
           <code
@@ -403,7 +500,11 @@ base64(&lt;signature_algorithm&gt; || &lt;kdf_algorithm&gt; || &lt;cksum_algorit
       </ul>
 
       <h2>
-        <a id="encryption" class="anchor" href="#encryption" aria-hidden="true"
+        <a
+          id="webassembly-signatures"
+          class="anchor"
+          href="#webassembly-signatures"
+          aria-hidden="true"
           ><span class="octicon octicon-link"></span></a
         >WebAssembly signatures
       </h2>
