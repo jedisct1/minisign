@@ -2,6 +2,7 @@
     .name = .minisign,
     .version = "2.0.0",
     .fingerprint = 0x280456c1fd373c55,
+    .minimum_zig_version = "0.17.0",
     .paths = .{
         "LICENSE",
         "README.md",

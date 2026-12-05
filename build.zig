@@ -1,4 +1,3 @@
-const builtin = @import("builtin");
 const std = @import("std");
 
 pub fn build(b: *std.Build) !void {
@@ -14,12 +13,9 @@ pub fn build(b: *std.Build) !void {
             .target = target,
             .optimize = optimize,
             .link_libc = true,
+            .strip = true,
         }),
     });
-
-    if (builtin.zig_version.major == 0 and builtin.zig_version.minor < 15) {
-        @compileError("Building requires Zig 0.15.1 or later");
-    }
 
     // fix Mach-O relocation
     minisign.headerpad_max_install_names = true;
@@ -33,6 +29,7 @@ pub fn build(b: *std.Build) !void {
                     .target = target,
                     .optimize = optimize,
                     .link_libc = true,
+                    .strip = true,
                 }),
             });
         };
@@ -72,6 +69,7 @@ pub fn build(b: *std.Build) !void {
     minisign.root_module.addIncludePath(b.path("src"));
 
     minisign.root_module.addCMacro("_GNU_SOURCE", "1");
+    minisign.root_module.addCMacro("_FILE_OFFSET_BITS", "64");
     const source_files = &.{ "src/base64.c", "src/get_line.c", "src/helpers.c", "src/minisign.c" };
     minisign.root_module.addCSourceFiles(.{ .files = source_files });
 
