@@ -24,7 +24,7 @@ export fn randombytes_buf(pnt: [*c]u8, len: usize) callconv(.c) void {
     secureRandom(pnt[0..len]);
 }
 
-// Like libsodium, sodium_free() wipes the memory, so its length is stored before the data.
+// Secrets are wiped when they are freed, so we have to remember how long they are.
 const malloc_header_len = 16;
 
 export fn sodium_malloc(len: usize) callconv(.c) ?*anyopaque {

@@ -1,6 +1,5 @@
 
 #include <assert.h>
-#include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stddef.h>
@@ -130,19 +129,6 @@ is_printable(const char *str)
     return 1;
 }
 
-static int
-file_is_missing(const char *file)
-{
-    FILE *fp;
-
-    if ((fp = fopen(file, "r")) == NULL) {
-        return errno == ENOENT;
-    }
-    fclose(fp);
-
-    return 0;
-}
-
 static KeyAlg
 key_alg(const unsigned char sig_alg[2])
 {
@@ -156,38 +142,11 @@ key_alg(const unsigned char sig_alg[2])
 }
 
 static unsigned char *
-message_load_sha256(size_t *message_len, const char *message_file, const char *trusted_comment)
-{
-    slhdsa_sha256_state hs;
-    unsigned char       buf[65536U];
-    unsigned char      *message;
-    FILE               *fp;
-    size_t              n;
-    size_t              trusted_comment_len = strlen(trusted_comment);
-
-    if ((fp = fopen(message_file, "rb")) == NULL) {
-        exit_err(message_file);
-    }
-    slhdsa_sha256_init(&hs);
-    while ((n = fread(buf, 1U, sizeof buf, fp)) > 0U) {
-        slhdsa_sha256_update(&hs, buf, n);
-    }
-    if (!feof(fp)) {
-        exit_err(message_file);
-    }
-    xfclose(fp);
-    *message_len = 32U + trusted_comment_len;
-    message      = xmalloc(*message_len);
-    slhdsa_sha256_final_words(&hs, message, 8U);
-    memcpy(message + 32U, trusted_comment, trusted_comment_len);
-
-    return message;
-}
-
-static unsigned char *
-message_load_hashed(size_t *message_len, const char *message_file)
+message_load_hashed(size_t *message_len, const char *message_file, SigFormat format,
+                    const char *trusted_comment)
 {
     crypto_generichash_state hs;
+    slhdsa_sha256_state      hs_sha256;
     unsigned char            buf[65536U];
     unsigned char           *message;
     FILE                    *fp;
@@ -197,17 +156,28 @@ message_load_hashed(size_t *message_len, const char *message_file)
         exit_err(message_file);
     }
     crypto_generichash_init(&hs, NULL, 0U, crypto_generichash_BYTES_MAX);
+    slhdsa_sha256_init(&hs_sha256);
     while ((n = fread(buf, 1U, sizeof buf, fp)) > 0U) {
-        crypto_generichash_update(&hs, buf, n);
+        if (format == SIGFMT_SLHDSA) {
+            slhdsa_sha256_update(&hs_sha256, buf, n);
+        } else {
+            crypto_generichash_update(&hs, buf, n);
+        }
     }
     if (!feof(fp)) {
         exit_err(message_file);
     }
     xfclose(fp);
-    message = xmalloc(crypto_generichash_BYTES_MAX);
-    crypto_generichash_final(&hs, message, crypto_generichash_BYTES_MAX);
-    *message_len = crypto_generichash_BYTES_MAX;
-
+    if (format == SIGFMT_SLHDSA) {
+        *message_len = 32U + strlen(trusted_comment);
+        message      = xmalloc(*message_len);
+        slhdsa_sha256_final_words(&hs_sha256, message, 8U);
+        memcpy(message + 32U, trusted_comment, *message_len - 32U);
+    } else {
+        *message_len = crypto_generichash_BYTES_MAX;
+        message      = xmalloc(*message_len);
+        crypto_generichash_final(&hs, message, *message_len);
+    }
     return message;
 }
 
@@ -219,11 +189,8 @@ message_load(size_t *message_len, const char *message_file, SigFormat format,
     unsigned char *message;
     off_t          message_len_;
 
-    if (format == SIGFMT_SLHDSA) {
-        return message_load_sha256(message_len, message_file, trusted_comment);
-    }
-    if (format == SIGFMT_ED25519_PREHASH) {
-        return message_load_hashed(message_len, message_file);
+    if (format != SIGFMT_ED25519) {
+        return message_load_hashed(message_len, message_file, format, trusted_comment);
     }
     if ((fp = fopen(message_file, "rb")) == NULL || fseeko(fp, 0, SEEK_END) != 0 ||
         (message_len_ = ftello(fp)) == (off_t) -1) {
@@ -308,14 +275,12 @@ sig_load(const char *sig_file, unsigned char global_sig[crypto_sign_BYTES], SigF
         exit_msg("base64 conversion failed - was an actual signature given?");
     }
     free(sig_s);
-    if (memcmp(sig_struct->sig_alg, SIGALG, sizeof sig_struct->sig_alg) == 0) {
-        *format = SIGFMT_ED25519;
-    } else if (memcmp(sig_struct->sig_alg, SIGALG_HASHED, sizeof sig_struct->sig_alg) == 0) {
+    if (memcmp(sig_struct->sig_alg, SIGALG_HASHED, sizeof sig_struct->sig_alg) == 0) {
         *format = SIGFMT_ED25519_PREHASH;
-    } else if (memcmp(sig_struct->sig_alg, SIGALG_SLHDSA, sizeof sig_struct->sig_alg) == 0) {
+    } else if (key_alg(sig_struct->sig_alg) == KEYALG_SLHDSA) {
         *format = SIGFMT_SLHDSA;
     } else {
-        exit_msg("Unsupported signature algorithm");
+        *format = SIGFMT_ED25519;
     }
     if (sig_struct_len !=
         (*format == SIGFMT_SLHDSA ? SIG_SLHDSA_TOTALBYTES : SIG_ED25519_TOTALBYTES)) {
@@ -340,7 +305,7 @@ sig_load(const char *sig_file, unsigned char global_sig[crypto_sign_BYTES], SigF
         exit_msg("Signature file contains unprintable characters");
     }
     if (*format == SIGFMT_SLHDSA) {
-        /* These signatures already cover the trusted comment */
+        /* The signature already covers the trusted comment */
         xfclose(fp);
         return sig_struct;
     }
@@ -456,10 +421,9 @@ decrypt_key(SeckeyStruct *const seckey_struct, unsigned char chk[crypto_generich
     printf("Deriving a key from the password and decrypting the secret key... ");
     fflush(stdout);
     stream = xsodium_malloc(sizeof seckey_struct->keynum_sk);
-    if (crypto_pwhash_scryptsalsa208sha256(stream, sizeof seckey_struct->keynum_sk, pwd,
-                                           strlen(pwd), seckey_struct->kdf_salt,
-                                           le64_load(seckey_struct->kdf_opslimit_le),
-                                           le64_load(seckey_struct->kdf_memlimit_le)) != 0) {
+    if (crypto_pwhash_scryptsalsa208sha256(
+            stream, sizeof seckey_struct->keynum_sk, pwd, strlen(pwd), seckey_struct->kdf_salt,
+            le64_load(seckey_struct->kdf_opslimit_le), kdf_memlimit) != 0) {
         exit_err("Unable to complete key derivation - This probably means out of memory");
     }
     sodium_free(pwd);
@@ -577,7 +541,7 @@ seckey_unlock(SeckeyStruct *const seckey_struct, const char *sk_file)
     if (memcmp(seckey_struct->kdf_alg, KDFALG, sizeof seckey_struct->kdf_alg) == 0) {
         decrypt_key(seckey_struct, chk, sk_file);
     } else if (key_alg(seckey_struct->sig_alg) == KEYALG_SLHDSA) {
-        /* Unencrypted Ed25519 keys made by older versions don't have a checksum */
+        /* Old Ed25519 keys without a password don't have a checksum */
         seckey_compute_chk(chk, seckey_struct);
         if (memcmp(chk, seckey_struct->keynum_sk.chk, crypto_generichash_BYTES) != 0) {
             exit_msg("The secret key is damaged");
@@ -652,21 +616,22 @@ verify(PubkeyStruct *pubkey_struct, const char *message_file, const char *sig_fi
     }
     free(message);
 
-    trusted_comment_len     = strlen(trusted_comment);
-    sig_and_trusted_comment = xmalloc(crypto_sign_BYTES + trusted_comment_len);
-    memcpy(sig_and_trusted_comment, sig_struct->sig, crypto_sign_BYTES);
-    memcpy(sig_and_trusted_comment + crypto_sign_BYTES, trusted_comment, trusted_comment_len);
-    if (format != SIGFMT_SLHDSA &&
-        crypto_sign_verify_detached(global_sig, sig_and_trusted_comment,
-                                    crypto_sign_BYTES + trusted_comment_len,
-                                    pubkey_struct->keynum_pk.pk) != 0) {
-        if (quiet == 0) {
-            fprintf(stderr, "Comment signature verification failed\n");
+    if (format != SIGFMT_SLHDSA) {
+        trusted_comment_len     = strlen(trusted_comment);
+        sig_and_trusted_comment = xmalloc(crypto_sign_BYTES + trusted_comment_len);
+        memcpy(sig_and_trusted_comment, sig_struct->sig, crypto_sign_BYTES);
+        memcpy(sig_and_trusted_comment + crypto_sign_BYTES, trusted_comment, trusted_comment_len);
+        if (crypto_sign_verify_detached(global_sig, sig_and_trusted_comment,
+                                        crypto_sign_BYTES + trusted_comment_len,
+                                        pubkey_struct->keynum_pk.pk) != 0) {
+            if (quiet == 0) {
+                fprintf(stderr, "Comment signature verification failed\n");
+            }
+            exit(1);
         }
-        exit(1);
+        free(sig_and_trusted_comment);
     }
     sodium_free(pubkey_struct);
-    free(sig_and_trusted_comment);
     free(sig_struct);
     if (quiet == 0) {
         fprintf(info_fp,
@@ -687,12 +652,10 @@ append_sig_suffix(const char *message_file, KeyAlg alg)
 {
     const char *suffix = alg == KEYALG_SLHDSA ? SIG_SUFFIX2 : SIG_SUFFIX;
     char       *sig_file;
-    size_t      message_file_len = strlen(message_file);
 
-    sig_file = xmalloc(message_file_len + strlen(suffix) + 1U);
-    memcpy(sig_file, message_file, message_file_len);
-    memcpy(sig_file + message_file_len, suffix, strlen(suffix) + 1U);
-
+    if (asprintf(&sig_file, "%s%s", message_file, suffix) < 0 || sig_file == NULL) {
+        exit_err("asprintf()");
+    }
     return sig_file;
 }
 
@@ -720,8 +683,8 @@ sign(SeckeyStruct *seckey_struct, PubkeyStruct *pubkey_struct, const char *messa
     SigStruct      sig_struct;
     FILE          *fp;
     unsigned char *message;
-    unsigned char *sig_and_trusted_comment;
-    char          *tmp_trusted_comment = NULL;
+    unsigned char *sig_and_trusted_comment = NULL;
+    char          *tmp_trusted_comment     = NULL;
     size_t         trusted_comment_len;
     size_t         message_len;
     const char    *sig_alg = SIGALG_HASHED;
@@ -756,22 +719,19 @@ sign(SeckeyStruct *seckey_struct, PubkeyStruct *pubkey_struct, const char *messa
     } else {
         ret = crypto_sign_detached(sig_struct.sig, NULL, message, message_len,
                                    seckey_struct->keynum_sk.sk);
+
+        sig_and_trusted_comment = xmalloc(crypto_sign_BYTES + trusted_comment_len);
+        memcpy(sig_and_trusted_comment, sig_struct.sig, crypto_sign_BYTES);
+        memcpy(sig_and_trusted_comment + crypto_sign_BYTES, trusted_comment, trusted_comment_len);
+        ret |= crypto_sign_detached(global_sig, NULL, sig_and_trusted_comment,
+                                    crypto_sign_BYTES + trusted_comment_len,
+                                    seckey_struct->keynum_sk.sk);
     }
     if (ret != 0) {
         exit_msg("Unable to compute a signature");
     }
-    sig_and_trusted_comment = xmalloc(crypto_sign_BYTES + trusted_comment_len);
-    memcpy(sig_and_trusted_comment, sig_struct.sig, crypto_sign_BYTES);
-    memcpy(sig_and_trusted_comment + crypto_sign_BYTES, trusted_comment, trusted_comment_len);
-    if (format != SIGFMT_SLHDSA && crypto_sign_detached(global_sig, NULL, sig_and_trusted_comment,
-                                                        crypto_sign_BYTES + trusted_comment_len,
-                                                        seckey_struct->keynum_sk.sk) != 0) {
-        exit_msg("Unable to compute a signature");
-    }
     if (pubkey_struct != NULL &&
-        (memcmp(pubkey_struct->sig_alg, seckey_struct->sig_alg, sizeof pubkey_struct->sig_alg) !=
-             0 ||
-         memcmp(pubkey_struct->keynum_pk.keynum, seckey_struct->keynum_sk.keynum, KEYNUMBYTES) !=
+        (memcmp(pubkey_struct->keynum_pk.keynum, seckey_struct->keynum_sk.keynum, KEYNUMBYTES) !=
              0 ||
          verify_detached(format, sig_struct.sig, message, message_len,
                          pubkey_struct->keynum_pk.pk) != 0 ||
@@ -1069,8 +1029,8 @@ main(int argc, char **argv)
     int sign_legacy     = 0;
     int unencrypted_key = 0;
 #endif
-    Action        action = ACTION_NONE;
-    PubkeyStruct *pubkey_struct;
+    Action        action        = ACTION_NONE;
+    PubkeyStruct *pubkey_struct = NULL;
 
     while ((opt_flag = getopt(argc, argv, getopt_options)) != -1) {
         switch (opt_flag) {
@@ -1192,7 +1152,7 @@ main(int argc, char **argv)
     }
     if (sk_file == NULL && action != ACTION_VERIFY) {
         sk_file = sig_default_skfile(ed25519 != 0 ? SIG_DEFAULT_SKFILE : SIG_DEFAULT_SKFILE2);
-        if (action != ACTION_GENERATE && file_is_missing(sk_file)) {
+        if (action != ACTION_GENERATE && access(sk_file, F_OK) != 0) {
             free(sk_file);
             sk_file = sig_default_skfile(SIG_DEFAULT_SKFILE);
         }
@@ -1217,6 +1177,12 @@ main(int argc, char **argv)
         if (ed25519 != 0 && key_alg(seckey_struct->sig_alg) != KEYALG_ED25519) {
             exit_msg("-E and -l require an Ed25519 key, but this is an SLH-DSA key");
         }
+        if (pk_file != NULL || pubkey_s != NULL) {
+            pubkey_struct = pubkey_load(pk_file, pubkey_s);
+            if (key_alg(pubkey_struct->sig_alg) != key_alg(seckey_struct->sig_alg)) {
+                exit_msg("Verification would fail with the given public key");
+            }
+        }
         seckey_unlock(seckey_struct, sk_file);
         if (sig_file == NULL || *sig_file == 0) {
             sig_file = append_sig_suffix(message_file, key_alg(seckey_struct->sig_alg));
@@ -1225,11 +1191,8 @@ main(int argc, char **argv)
             comment = key_alg(seckey_struct->sig_alg) == KEYALG_SLHDSA ? DEFAULT_COMMENT2
                                                                        : DEFAULT_COMMENT;
         }
-        return sign_all(
-                   seckey_struct,
-                   ((pk_file != NULL || pubkey_s != NULL) ? pubkey_load(pk_file, pubkey_s) : NULL),
-                   message_file, (const char **) &argv[optind], argc - optind, sig_file, comment,
-                   trusted_comment, sign_legacy) != 0;
+        return sign_all(seckey_struct, pubkey_struct, message_file, (const char **) &argv[optind],
+                        argc - optind, sig_file, comment, trusted_comment, sign_legacy) != 0;
     case ACTION_RECREATE_PK:
         return recreate_pk(pk_file, sk_file, force) != 0;
     case ACTION_UPDATE_PASSWORD:
@@ -1241,16 +1204,16 @@ main(int argc, char **argv)
         }
         if (pk_file == NULL && pubkey_s == NULL) {
             pk_file = SIG_DEFAULT_PKFILE;
-            if (!file_is_missing(SIG_DEFAULT_PKFILE2)) {
+            if (access(SIG_DEFAULT_PKFILE2, F_OK) == 0) {
                 pk_file      = SIG_DEFAULT_PKFILE2;
-                hint_ed25519 = !file_is_missing(SIG_DEFAULT_PKFILE);
+                hint_ed25519 = access(SIG_DEFAULT_PKFILE, F_OK) == 0;
             }
         }
         pubkey_struct = pubkey_load(pk_file, pubkey_s);
         if (sig_file == NULL || *sig_file == 0) {
             sig_file = append_sig_suffix(message_file, key_alg(pubkey_struct->sig_alg));
-            if (hint_ed25519 != 0 && file_is_missing(sig_file) &&
-                !file_is_missing(append_sig_suffix(message_file, KEYALG_ED25519))) {
+            if (hint_ed25519 != 0 && access(sig_file, F_OK) != 0 &&
+                access(append_sig_suffix(message_file, KEYALG_ED25519), F_OK) == 0) {
                 fprintf(stderr, "To verify %s's Ed25519 signature, add -p " SIG_DEFAULT_PKFILE "\n",
                         message_file);
             }
