@@ -213,7 +213,8 @@ extern "C" {
 #    define SLHDSA_N              16U
 #    define SLHDSA_D              7U
 #    define SLHDSA_XMSS_HEIGHT    9U
-#    define SLHDSA_XMSS_LEAF_MASK 0x1ffU
+#    define SLHDSA_XMSS_LEAF_MASK ((1U << SLHDSA_XMSS_HEIGHT) - 1U)
+#    define SLHDSA_TREE_MASK      (((uint64_t) 1U << ((SLHDSA_D - 1U) * SLHDSA_XMSS_HEIGHT)) - 1U)
 #    define SLHDSA_FORS_TREES     14U
 #    define SLHDSA_FORS_HEIGHT    12U
 #    define SLHDSA_WOTS_CHAINS    35U
@@ -249,6 +250,16 @@ slhdsa_store64_be(uint8_t dst[8], uint64_t w)
 {
     slhdsa_store32_be(dst, (uint32_t) (w >> 32));
     slhdsa_store32_be(dst + 4U, (uint32_t) w);
+}
+
+SLHDSA_INLINE uint32_t
+slhdsa_load32_be(const uint8_t src[4])
+{
+    uint32_t w = (uint32_t) src[3];
+    w |= (uint32_t) src[2] << 8;
+    w |= (uint32_t) src[1] << 16;
+    w |= (uint32_t) src[0] << 24;
+    return w;
 }
 
 static void
@@ -468,28 +479,13 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 
 #        else
 
-SLHDSA_INLINE uint32_t
-slhdsa_rotr32(uint32_t x, unsigned int b)
-{
-    return (x >> b) | (x << (32U - b));
-}
-
-SLHDSA_INLINE uint32_t
-slhdsa_load32_be(const uint8_t src[4])
-{
-    uint32_t w = (uint32_t) src[3];
-    w |= (uint32_t) src[2] << 8;
-    w |= (uint32_t) src[1] << 16;
-    w |= (uint32_t) src[0] << 24;
-    return w;
-}
-
+#            define SLHDSA_ROTR32(x, b) (((x) >> (b)) | ((x) << (32U - (b))))
 #            define SLHDSA_S0(x) \
-                (slhdsa_rotr32((x), 2U) ^ slhdsa_rotr32((x), 13U) ^ slhdsa_rotr32((x), 22U))
+                (SLHDSA_ROTR32((x), 2U) ^ SLHDSA_ROTR32((x), 13U) ^ SLHDSA_ROTR32((x), 22U))
 #            define SLHDSA_S1(x) \
-                (slhdsa_rotr32((x), 6U) ^ slhdsa_rotr32((x), 11U) ^ slhdsa_rotr32((x), 25U))
-#            define SLHDSA_s0(x) (slhdsa_rotr32((x), 7U) ^ slhdsa_rotr32((x), 18U) ^ ((x) >> 3))
-#            define SLHDSA_s1(x) (slhdsa_rotr32((x), 17U) ^ slhdsa_rotr32((x), 19U) ^ ((x) >> 10))
+                (SLHDSA_ROTR32((x), 6U) ^ SLHDSA_ROTR32((x), 11U) ^ SLHDSA_ROTR32((x), 25U))
+#            define SLHDSA_s0(x) (SLHDSA_ROTR32((x), 7U) ^ SLHDSA_ROTR32((x), 18U) ^ ((x) >> 3))
+#            define SLHDSA_s1(x) (SLHDSA_ROTR32((x), 17U) ^ SLHDSA_ROTR32((x), 19U) ^ ((x) >> 10))
 #            define SLHDSA_SHA256_RND(a, b, c, d, e, f, g, h, wj, kj)                              \
                 do {                                                                               \
                     uint32_t t1_ = (h) + SLHDSA_S1(e) + (((e) & ((f) ^ (g))) ^ (g)) + (kj) + (wj); \
@@ -587,6 +583,7 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 #            undef SLHDSA_s0
 #            undef SLHDSA_S1
 #            undef SLHDSA_S0
+#            undef SLHDSA_ROTR32
 
 #        endif
 
@@ -801,28 +798,6 @@ slhdsa_hmac_init(slhdsa_sha256_state *st, uint8_t masked_key[SLHDSA_N], const vo
 }
 
 static void
-slhdsa_prf_msg(uint8_t        r[SLHDSA_N],
-               const uint8_t  sk_prf[SLHDSA_N],
-               const uint8_t  opt_rand[SLHDSA_N],
-               const uint8_t *ctx,
-               size_t         ctxlen,
-               const uint8_t *m,
-               size_t         mlen)
-{
-    slhdsa_sha256_state st;
-    uint8_t             inner[32];
-
-    slhdsa_hmac_init(&st, r, sk_prf, 0x36U);
-    slhdsa_sha256_update(&st, opt_rand, SLHDSA_N);
-    slhdsa_sha256_update_pure_msg(&st, ctx, ctxlen, m, mlen);
-    slhdsa_sha256_final_words(&st, inner, 8U);
-
-    slhdsa_hmac_init(&st, r, sk_prf, 0x5cU);
-    slhdsa_sha256_update(&st, inner, 32U);
-    slhdsa_sha256_final_words(&st, r, 4U);
-}
-
-static void
 slhdsa_select_keys(uint32_t       fors_leaves[SLHDSA_FORS_TREES],
                    uint64_t      *tree,
                    uint32_t      *key_pair,
@@ -858,11 +833,8 @@ slhdsa_select_keys(uint32_t       fors_leaves[SLHDSA_FORS_TREES],
         d += 3;
     }
 
-    *tree = 0U;
-    for (i = 21U; i < 28U; i++) {
-        *tree = (*tree << 8) | (uint64_t) digest[i];
-    }
-    *tree &= (((uint64_t) 1U << 54) - 1U);
+    *tree = (((uint64_t) slhdsa_load32_be(digest + 20U) << 32) | slhdsa_load32_be(digest + 24U)) &
+            SLHDSA_TREE_MASK;
     *key_pair = (((uint32_t) digest[28] << 8) | (uint32_t) digest[29]) & SLHDSA_XMSS_LEAF_MASK;
 }
 
@@ -901,24 +873,6 @@ slhdsa_prf(uint8_t       secret[SLHDSA_N],
 }
 
 static void
-slhdsa_wots_chain(uint8_t       node[SLHDSA_N],
-                  slhdsa_ctx   *hctx,
-                  const uint8_t base_adrs[SLHDSA_ADRS_BYTES],
-                  uint32_t      key_pair,
-                  uint32_t      chain_idx,
-                  uint32_t      steps)
-{
-    uint8_t  adrs[SLHDSA_ADRS_BYTES];
-    uint32_t step;
-
-    slhdsa_adrs_init(adrs, base_adrs, SLHDSA_ADRS_WOTS_HASH, key_pair);
-    for (step = 0U; step < steps; step++) {
-        slhdsa_adrs_set_words(adrs, chain_idx, step);
-        slhdsa_thash(node, hctx, adrs, node, SLHDSA_N);
-    }
-}
-
-static void
 slhdsa_wots_pk(uint8_t        pk_out[SLHDSA_N],
                uint8_t        nodes[SLHDSA_WOTS_CHAINS * SLHDSA_N],
                slhdsa_ctx    *hctx,
@@ -941,40 +895,6 @@ slhdsa_wots_pk(uint8_t        pk_out[SLHDSA_N],
     }
     slhdsa_adrs_init(adrs, base_adrs, SLHDSA_ADRS_WOTS_PK, key_pair);
     slhdsa_thash(pk_out, hctx, adrs, nodes, SLHDSA_WOTS_CHAINS * SLHDSA_N);
-}
-
-static void
-slhdsa_wots_leaf(uint8_t       leaf[SLHDSA_N],
-                 slhdsa_ctx   *hctx,
-                 const uint8_t sk_seed[SLHDSA_N],
-                 const uint8_t base_adrs[SLHDSA_ADRS_BYTES],
-                 uint32_t      key_pair)
-{
-    static const uint32_t digits[SLHDSA_WOTS_CHAINS] = { 0U };
-    uint8_t               nodes[SLHDSA_WOTS_CHAINS * SLHDSA_N];
-    uint32_t              i;
-
-    for (i = 0U; i < SLHDSA_WOTS_CHAINS; i++) {
-        slhdsa_prf(nodes + i * SLHDSA_N, hctx, sk_seed, base_adrs, SLHDSA_ADRS_WOTS_PRF, key_pair,
-                   i, 0U);
-    }
-    slhdsa_wots_pk(leaf, nodes, hctx, base_adrs, key_pair, digits);
-}
-
-static void
-slhdsa_fors_leaf(uint8_t       leaf[SLHDSA_N],
-                 slhdsa_ctx   *hctx,
-                 const uint8_t sk_seed[SLHDSA_N],
-                 const uint8_t base_adrs[SLHDSA_ADRS_BYTES],
-                 uint32_t      key_pair,
-                 uint32_t      idx)
-{
-    uint8_t adrs[SLHDSA_ADRS_BYTES];
-
-    slhdsa_prf(leaf, hctx, sk_seed, base_adrs, SLHDSA_ADRS_FORS_PRF, key_pair, 0U, idx);
-    slhdsa_adrs_init(adrs, base_adrs, SLHDSA_ADRS_FORS_TREE, key_pair);
-    slhdsa_adrs_set_words(adrs, 0U, idx);
-    slhdsa_thash(leaf, hctx, adrs, leaf, SLHDSA_N);
 }
 
 typedef struct slhdsa_sig_writer {
@@ -1016,16 +936,18 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
                 uint32_t           signed_leaf,
                 int                is_fors)
 {
-    uint8_t      stack[(SLHDSA_FORS_HEIGHT + 1U) * SLHDSA_N];
-    uint8_t      path[SLHDSA_FORS_HEIGHT * SLHDSA_N];
-    uint8_t      tree_adrs[SLHDSA_ADRS_BYTES];
-    uint8_t     *node       = stack;
-    unsigned int height     = (is_fors != 0) ? SLHDSA_FORS_HEIGHT : SLHDSA_XMSS_HEIGHT;
-    uint32_t     first_leaf = (signed_leaf >> height) << height;
-    uint32_t     seen       = 0U;
-    uint32_t     i;
-    uint32_t     idx;
-    unsigned int z;
+    static const uint32_t no_digits[SLHDSA_WOTS_CHAINS] = { 0U };
+    uint8_t               stack[(SLHDSA_FORS_HEIGHT + 1U) * SLHDSA_N];
+    uint8_t               path[SLHDSA_FORS_HEIGHT * SLHDSA_N];
+    uint8_t               wots_nodes[SLHDSA_WOTS_CHAINS * SLHDSA_N];
+    uint8_t               tree_adrs[SLHDSA_ADRS_BYTES];
+    uint8_t              *node       = stack;
+    unsigned int          height     = (is_fors != 0) ? SLHDSA_FORS_HEIGHT : SLHDSA_XMSS_HEIGHT;
+    uint32_t              first_leaf = (signed_leaf >> height) << height;
+    uint32_t              i;
+    uint32_t              j;
+    uint32_t              idx;
+    unsigned int          z;
 
     if (is_fors != 0) {
         slhdsa_adrs_init(tree_adrs, base_adrs, SLHDSA_ADRS_FORS_TREE, key_pair);
@@ -1036,14 +958,19 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
     for (i = 0U; i < ((uint32_t) 1U << height); i++) {
         idx = first_leaf + i;
         if (is_fors != 0) {
-            slhdsa_fors_leaf(node, hctx, sk_seed, base_adrs, key_pair, idx);
+            slhdsa_prf(node, hctx, sk_seed, base_adrs, SLHDSA_ADRS_FORS_PRF, key_pair, 0U, idx);
+            slhdsa_adrs_set_words(tree_adrs, 0U, idx);
+            slhdsa_thash(node, hctx, tree_adrs, node, SLHDSA_N);
         } else {
-            slhdsa_wots_leaf(node, hctx, sk_seed, base_adrs, idx);
+            for (j = 0U; j < SLHDSA_WOTS_CHAINS; j++) {
+                slhdsa_prf(wots_nodes + j * SLHDSA_N, hctx, sk_seed, base_adrs,
+                           SLHDSA_ADRS_WOTS_PRF, idx, j, 0U);
+            }
+            slhdsa_wots_pk(node, wots_nodes, hctx, base_adrs, idx, no_digits);
         }
         for (z = 0U;; z++) {
             if (z < height && idx == ((signed_leaf >> z) ^ 1U)) {
                 memcpy(path + (size_t) z * SLHDSA_N, node, SLHDSA_N);
-                seen |= (uint32_t) 1U << z;
             }
             if (((i >> z) & 1U) == 0U) {
                 break;
@@ -1058,11 +985,7 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
 
     memcpy(root, stack, SLHDSA_N);
     if (writer != NULL) {
-        if (seen != ((uint32_t) 1U << height) - 1U) {
-            writer->err = 1;
-        } else {
-            slhdsa_sig_write(writer, path, (size_t) height * SLHDSA_N);
-        }
+        slhdsa_sig_write(writer, path, (size_t) height * SLHDSA_N);
     }
 }
 
@@ -1101,8 +1024,10 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
                  const uint8_t      opt_rand[SLHDSA_N])
 {
     slhdsa_ctx          hctx;
+    slhdsa_sha256_state prf_st;
     slhdsa_sha256_state roots_st;
     uint8_t             r[SLHDSA_N];
+    uint8_t             inner[32];
     uint8_t             node[SLHDSA_N];
     uint8_t             secret[SLHDSA_N];
     uint8_t             adrs[SLHDSA_ADRS_BYTES];
@@ -1111,6 +1036,7 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
     uint32_t            digits[SLHDSA_WOTS_CHAINS];
     uint64_t            tree;
     uint32_t            key_pair;
+    uint32_t            step;
     const uint8_t      *sk_seed = sk;
     const uint8_t      *sk_prf  = sk + SLHDSA_N;
     const uint8_t      *pk      = sk + 2U * SLHDSA_N;
@@ -1120,7 +1046,14 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
     unsigned int        layer;
 
     slhdsa_ctx_init(&hctx, pk_seed);
-    slhdsa_prf_msg(r, sk_prf, opt_rand, ctx, ctxlen, m, mlen);
+
+    slhdsa_hmac_init(&prf_st, r, sk_prf, 0x36U);
+    slhdsa_sha256_update(&prf_st, opt_rand, SLHDSA_N);
+    slhdsa_sha256_update_pure_msg(&prf_st, ctx, ctxlen, m, mlen);
+    slhdsa_sha256_final_words(&prf_st, inner, 8U);
+    slhdsa_hmac_init(&prf_st, r, sk_prf, 0x5cU);
+    slhdsa_sha256_update(&prf_st, inner, 32U);
+    slhdsa_sha256_final_words(&prf_st, r, 4U);
     slhdsa_sig_write(writer, r, SLHDSA_N);
 
     slhdsa_select_keys(fors_leaves, &tree, &key_pair, r, pk, ctx, ctxlen, m, mlen);
@@ -1142,9 +1075,13 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
         slhdsa_adrs_set_layer_tree(adrs, (uint8_t) layer, tree);
         slhdsa_wots_digits(digits, node);
 
+        slhdsa_adrs_init(sub_adrs, adrs, SLHDSA_ADRS_WOTS_HASH, key_pair);
         for (i = 0U; i < SLHDSA_WOTS_CHAINS; i++) {
             slhdsa_prf(secret, &hctx, sk_seed, adrs, SLHDSA_ADRS_WOTS_PRF, key_pair, i, 0U);
-            slhdsa_wots_chain(secret, &hctx, adrs, key_pair, i, digits[i]);
+            for (step = 0U; step < digits[i]; step++) {
+                slhdsa_adrs_set_words(sub_adrs, i, step);
+                slhdsa_thash(secret, &hctx, sub_adrs, secret, SLHDSA_N);
+            }
             slhdsa_sig_write(writer, secret, SLHDSA_N);
         }
 
@@ -1219,13 +1156,6 @@ slhdsa_verify_core(const uint8_t  sig[slhdsa_BYTES],
     return slhdsa_ct_verify(node, pk + SLHDSA_N, SLHDSA_N);
 }
 
-static int
-slhdsa_is_valid_input(const uint8_t *m, size_t mlen, const uint8_t *ctx, size_t ctxlen)
-{
-    return (m != NULL || mlen == 0U) && (ctx != NULL || ctxlen == 0U) &&
-           ctxlen <= slhdsa_CONTEXTBYTES_MAX && ((uint64_t) mlen >> 60) == 0U;
-}
-
 int
 slhdsa_seed_keypair(uint8_t       pk[slhdsa_PUBLICKEYBYTES],
                     uint8_t       sk[slhdsa_SECRETKEYBYTES],
@@ -1284,7 +1214,8 @@ slhdsa_sign_detached_passes(uint8_t       sig[slhdsa_BYTES],
     if (sig == NULL) {
         return -1;
     }
-    if (sk == NULL || !slhdsa_is_valid_input(m, mlen, ctx, ctxlen) || passes < 1U ||
+    if (sk == NULL || (m == NULL && mlen != 0U) || (ctx == NULL && ctxlen != 0U) ||
+        ctxlen > slhdsa_CONTEXTBYTES_MAX || ((uint64_t) mlen >> 60) != 0U || passes < 1U ||
         passes > slhdsa_PASSES_MAX) {
         slhdsa_mem_zero(sig, slhdsa_BYTES);
         return -1;
@@ -1352,8 +1283,9 @@ slhdsa_verify_detached_ctx(const uint8_t *sig,
     const uint8_t *m   = (const uint8_t *) m_;
     const uint8_t *ctx = (const uint8_t *) ctx_;
 
-    if (sig == NULL || pk == NULL || siglen != slhdsa_BYTES ||
-        !slhdsa_is_valid_input(m, mlen, ctx, ctxlen)) {
+    if (sig == NULL || pk == NULL || siglen != slhdsa_BYTES || (m == NULL && mlen != 0U) ||
+        (ctx == NULL && ctxlen != 0U) || ctxlen > slhdsa_CONTEXTBYTES_MAX ||
+        ((uint64_t) mlen >> 60) != 0U) {
         return -1;
     }
 
