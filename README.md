@@ -215,7 +215,7 @@ docker run -i --rm -v .:/minisign jedisct1/minisign \
 
 ## Additional tools, libraries and implementations
 
-[minizign](https://github.com/jedisct1/zig-minisign) is a reference implementation. This is where new features are going to be implemented first.
+[minisign](https://github.com/jedisct1/zig-minisign) is a reference implementation. This is where new features are going to be implemented first.
 
 Other tools and libraries:
 
