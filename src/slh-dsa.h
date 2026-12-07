@@ -324,7 +324,7 @@ static const uint32_t slhdsa_sha256_k[64] = {
                     (m0) = vsha256su1q_u32((m0), (m2), (m3)); \
                 } while (0)
 
-static void
+SLHDSA_NOINLINE void
 slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 {
     uint32x4_t s0, s1, s0_save, s1_save;
@@ -398,7 +398,7 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
                     (m0) = _mm_sha256msg2_epu32((m0), (m3));               \
                 } while (0)
 
-static void
+SLHDSA_NOINLINE void
 slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 {
     const __m128i bswap = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
@@ -499,7 +499,7 @@ slhdsa_load32_be(const uint8_t src[4])
 #            define SLHDSA_SHA256_SCH(w0, w1, w9, w14) \
                 ((w0) += SLHDSA_s1(w14) + (w9) + SLHDSA_s0(w1))
 
-static void
+SLHDSA_NOINLINE void
 slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 {
     uint32_t     w0, w1, w2, w3, w4, w5, w6, w7;
@@ -721,20 +721,39 @@ slhdsa_thash_init(slhdsa_sha256_state *st,
 #    endif
 }
 
-static void
+SLHDSA_INLINE void
 slhdsa_thash(uint8_t        out[SLHDSA_N],
              slhdsa_ctx    *hctx,
              const uint8_t  adrs[SLHDSA_ADRS_BYTES],
              const uint8_t *in,
              size_t         inlen)
 {
+#    ifdef SLHDSA_SHA256_CUSTOM
     slhdsa_thash_init(&hctx->st, hctx, adrs);
     slhdsa_sha256_update(&hctx->st, in, inlen);
-#    ifdef SLHDSA_SHA256_CUSTOM
     slhdsa_sha256_final(&hctx->st, hctx->digest);
     memcpy(out, hctx->digest, SLHDSA_N);
 #    else
-    slhdsa_sha256_final_words(&hctx->st, out, 4U);
+    slhdsa_sha256_state *st  = &hctx->st;
+    size_t               len = SLHDSA_ADRS_BYTES + inlen;
+    unsigned int         i;
+
+    if (inlen > 2U * SLHDSA_N) {
+        slhdsa_thash_init(st, hctx, adrs);
+        slhdsa_sha256_update(st, in, inlen);
+        slhdsa_sha256_final_words(st, out, 4U);
+        return;
+    }
+    memcpy(st->state, hctx->seeded.state, sizeof st->state);
+    memcpy(st->buf, adrs, SLHDSA_ADRS_BYTES);
+    memcpy(st->buf + SLHDSA_ADRS_BYTES, in, inlen);
+    st->buf[len] = 0x80U;
+    memset(st->buf + len + 1U, 0, 55U - len);
+    slhdsa_store64_be(st->buf + 56U, (uint64_t) (64U + len) << 3);
+    slhdsa_sha256_transform(st->state, st->buf);
+    for (i = 0U; i < 4U; i++) {
+        slhdsa_store32_be(out + i * 4U, st->state[i]);
+    }
 #    endif
 }
 
