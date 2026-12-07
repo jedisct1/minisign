@@ -223,7 +223,7 @@ Other tools and libraries:
 - [go-minisign](https://github.com/jedisct1/go-minisign) - Go module to verify Minisign signatures
 - [rust-minisign](https://github.com/jedisct1/rust-minisign) - Minisign library in pure Rust
 - [rsign2](https://github.com/jedisct1/rsign2) - Reimplementation of the command-line tool in Rust
-- [minisign (go)](https://github.com/aead/minisign) - Rewrite in Go language (CLI and library)
+- [minisign (go)](https://codeberg.org/aead/minisign) - Go implementation (CLI and library)
 - [minisign-verify](https://github.com/jedisct1/rust-minisign-verify) - Small Rust crate to verify Minisign signatures
 - [minisign-net](https://github.com/bitbeans/minisign-net) - .NET library for Minisign signatures
 - [minisign](https://github.com/chm-diederichs/minisign) - JavaScript implementation
