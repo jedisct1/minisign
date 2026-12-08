@@ -2,7 +2,7 @@
 
 set -e
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 
 if ! git diff --quiet HEAD; then
   echo "The tarball is built from HEAD, so commit or stash your changes first" >&2

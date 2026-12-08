@@ -28,7 +28,7 @@
 #    define SIG_DEFAULT_SKFILE2            "minisign2.key"
 #    define SIG_SUFFIX                     ".minisig"
 #    define SIG_SUFFIX2                    ".minisig2"
-#    define VERSION_STRING                 "minisign 2.0.0"
+#    define VERSION_STRING                 "minisign 2.0.1"
 
 typedef struct KeynumSK_ {
     unsigned char keynum[KEYNUMBYTES];

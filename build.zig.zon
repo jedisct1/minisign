@@ -1,6 +1,6 @@
 .{
     .name = .minisign,
-    .version = "2.0.0",
+    .version = "2.0.1",
     .fingerprint = 0x280456c1fd373c55,
     .minimum_zig_version = "0.17.0",
     .paths = .{
