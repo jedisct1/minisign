@@ -46,6 +46,12 @@ extern "C" {
 #define slhdsa_PASSES_MAX       16U
 #define slhdsa_PRIMITIVE        "SLH-DSA-SHA2-128s"
 
+/*
+ * Detects SHA-256 CPU instructions.
+ * Multithreaded programs should call it before starting threads.
+ */
+void slhdsa_init(void);
+
 int slhdsa_seed_keypair(uint8_t       pk[slhdsa_PUBLICKEYBYTES],
                         uint8_t       sk[slhdsa_SECRETKEYBYTES],
                         const uint8_t seed[slhdsa_SEEDBYTES]) SLHDSA_WARN_UNUSED_RESULT;
@@ -101,97 +107,6 @@ int slhdsa_verify_detached_ctx(const uint8_t *sig,
 
 #    include <string.h>
 
-/*
- * To use your own SHA-256 implementation, define SLHDSA_SHA256_CUSTOM and, before including this
- * file, Provide a `slhdsa_sha256_state` type and these functions. Copying a state with `=` must
- * create an independent copy.
- *
- * void slhdsa_sha256_init(slhdsa_sha256_state *st);
- * void slhdsa_sha256_update(slhdsa_sha256_state *st, const uint8_t *in, size_t inlen);
- * void slhdsa_sha256_final(slhdsa_sha256_state *st, uint8_t out[32]);
- */
-#    if defined(SLHDSA_SHA256_PORTABLE) + defined(SLHDSA_SHA256_ARM64) +    \
-            defined(SLHDSA_SHA256_X86_64) + defined(SLHDSA_SHA256_CUSTOM) > \
-        1
-#        error \
-            "Define at most one of SLHDSA_SHA256_PORTABLE, SLHDSA_SHA256_ARM64, SLHDSA_SHA256_X86_64 and SLHDSA_SHA256_CUSTOM."
-#    endif
-
-#    if !defined(__TINYC__) && !defined(__COMPCERT__) && !defined(__PCC__) &&      \
-        !defined(__NWCC__) && !defined(__KEFIRCC__) && !defined(__EMSCRIPTEN__) && \
-        !defined(_M_ARM64EC) && !defined(__arm64ec__)
-
-#        if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__) && \
-            !defined(__BIG_ENDIAN__) &&                                               \
-            (defined(__AARCH64EL__) || defined(_M_ARM64) ||                           \
-             (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&          \
-              (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)))
-#            if defined(__ARM_NEON) &&                                                 \
-                ((defined(__clang__) && __clang_major__ >= 4 &&                        \
-                  (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))) ||   \
-                 (!defined(__clang__) && defined(__GNUC__) &&                          \
-                  ((__GNUC__ >= 13 &&                                                  \
-                    (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))) || \
-                   (__GNUC__ >= 5 && defined(__ARM_FEATURE_CRYPTO)))))
-#                define SLHDSA_CAN_SHA256_ARM64
-#            elif !defined(__clang__) && defined(_MSC_VER) && _MSC_VER >= 1920 && defined(_M_ARM64)
-#                define SLHDSA_CAN_SHA256_ARM64
-#            endif
-#        endif
-
-#        if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
-#            if ((defined(__clang__) && __clang_major__ >= 4) ||                            \
-                 (defined(__INTEL_COMPILER) && __INTEL_COMPILER >= 1600) ||                 \
-                 defined(__INTEL_LLVM_COMPILER) ||                                          \
-                 (!defined(__clang__) && !defined(__INTEL_COMPILER) && defined(__GNUC__) && \
-                  (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9)))) &&             \
-                defined(__SHA__) && defined(__SSSE3__)
-#                define SLHDSA_CAN_SHA256_X86_64
-#            elif !defined(__clang__) && defined(_MSC_VER) && _MSC_VER >= 1920 && defined(_M_X64)
-#                define SLHDSA_CAN_SHA256_X86_64
-#            endif
-#        endif
-
-#    endif
-
-#    if defined(SLHDSA_SHA256_ARM64)
-#        ifndef SLHDSA_CAN_SHA256_ARM64
-#            error \
-                "SLHDSA_SHA256_ARM64 requires little-endian AArch64 with SHA2 intrinsics enabled (-march=armv8-a+sha2, or -march=armv8-a+crypto on GCC < 13)."
-#        endif
-#    elif defined(SLHDSA_SHA256_X86_64)
-#        ifndef SLHDSA_CAN_SHA256_X86_64
-#            error \
-                "SLHDSA_SHA256_X86_64 requires x86_64 with SHA-NI and SSSE3 intrinsics enabled (for example -msha -mssse3)."
-#        endif
-#    elif !defined(SLHDSA_SHA256_PORTABLE) && !defined(SLHDSA_SHA256_CUSTOM)
-#        if defined(SLHDSA_CAN_SHA256_ARM64) && \
-            (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))
-#            define SLHDSA_SHA256_ARM64
-#        elif defined(SLHDSA_CAN_SHA256_X86_64) && defined(__SHA__) && defined(__SSSE3__)
-#            define SLHDSA_SHA256_X86_64
-#        endif
-#    endif
-
-#    undef SLHDSA_CAN_SHA256_X86_64
-#    undef SLHDSA_CAN_SHA256_ARM64
-
-#    if defined(SLHDSA_SHA256_ARM64)
-#        if !defined(__clang__) && defined(_MSC_VER)
-#            include <arm64_neon.h>
-#        else
-#            include <arm_neon.h>
-#        endif
-#    elif defined(SLHDSA_SHA256_X86_64)
-#        include <immintrin.h>
-#    endif
-
-#    ifdef __cplusplus
-extern "C" {
-#    endif
-
-#    define SLHDSA_COMPILER_ASSERT(X) (void) sizeof(char[(X) ? 1 : -1])
-
 #    if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
 #        define SLHDSA_INLINE static inline
 #    elif defined(__clang__) || defined(__GNUC__)
@@ -209,29 +124,6 @@ extern "C" {
 #    else
 #        define SLHDSA_NOINLINE static
 #    endif
-
-#    define SLHDSA_N              16U
-#    define SLHDSA_D              7U
-#    define SLHDSA_XMSS_HEIGHT    9U
-#    define SLHDSA_XMSS_LEAF_MASK ((1U << SLHDSA_XMSS_HEIGHT) - 1U)
-#    define SLHDSA_TREE_MASK      (((uint64_t) 1U << ((SLHDSA_D - 1U) * SLHDSA_XMSS_HEIGHT)) - 1U)
-#    define SLHDSA_FORS_TREES     14U
-#    define SLHDSA_FORS_HEIGHT    12U
-#    define SLHDSA_WOTS_CHAINS    35U
-#    define SLHDSA_WOTS_MAX_DIGIT 15U
-#    define SLHDSA_ADRS_BYTES     22U
-#    define SLHDSA_FORS_SIGBYTES  ((1U + SLHDSA_FORS_HEIGHT) * SLHDSA_N)
-#    define SLHDSA_XMSS_SIGBYTES  ((SLHDSA_WOTS_CHAINS + SLHDSA_XMSS_HEIGHT) * SLHDSA_N)
-
-#    define SLHDSA_ADRS_WOTS_HASH  0U
-#    define SLHDSA_ADRS_WOTS_PK    1U
-#    define SLHDSA_ADRS_TREE       2U
-#    define SLHDSA_ADRS_FORS_TREE  3U
-#    define SLHDSA_ADRS_FORS_ROOTS 4U
-#    define SLHDSA_ADRS_WOTS_PRF   5U
-#    define SLHDSA_ADRS_FORS_PRF   6U
-
-static volatile uint32_t slhdsa_optblocker_u32;
 
 SLHDSA_INLINE void
 slhdsa_store32_be(uint8_t dst[4], uint32_t w)
@@ -262,38 +154,112 @@ slhdsa_load32_be(const uint8_t src[4])
     return w;
 }
 
-static void
-slhdsa_mem_zero(void *pnt, size_t len)
-{
-    volatile unsigned char *pnt_ = (volatile unsigned char *) pnt;
-    size_t                  i    = 0U;
-
-    while (i < len) {
-        pnt_[i++] = 0U;
-    }
-#    if defined(__clang__) || defined(__GNUC__)
-    __asm__ __volatile__("" : : "r"(pnt) : "memory");
-#    endif
-}
-
-static int
-slhdsa_ct_verify(const uint8_t *b1_, const uint8_t *b2_, size_t len)
-{
-    const volatile uint8_t *b1 = (const volatile uint8_t *) b1_;
-    const volatile uint8_t *b2 = (const volatile uint8_t *) b2_;
-    uint32_t                d  = 0U;
-    size_t                  i;
-
-    for (i = 0U; i < len; i++) {
-        d |= (uint32_t) (b1[i] ^ b2[i]);
-    }
-    d |= slhdsa_optblocker_u32;
-#    if defined(__clang__) || defined(__GNUC__)
-    __asm__ __volatile__("" : "+r"(d) :);
+/*
+ * To use your own SHA-256 implementation, define SLHDSA_SHA256_CUSTOM and, before including this
+ * file, provide a `slhdsa_sha256_state` type and these functions. Copying a state with `=` must
+ * create an independent copy.
+ *
+ * void slhdsa_sha256_init(slhdsa_sha256_state *st);
+ * void slhdsa_sha256_update(slhdsa_sha256_state *st, const uint8_t *in, size_t inlen);
+ * void slhdsa_sha256_final(slhdsa_sha256_state *st, uint8_t out[32]);
+ */
+#    if defined(SLHDSA_SHA256_PORTABLE) + defined(SLHDSA_SHA256_ARM64) +    \
+            defined(SLHDSA_SHA256_X86_64) + defined(SLHDSA_SHA256_CUSTOM) > \
+        1
+#        error \
+            "Define at most one of SLHDSA_SHA256_PORTABLE, SLHDSA_SHA256_ARM64, SLHDSA_SHA256_X86_64 and SLHDSA_SHA256_CUSTOM."
 #    endif
 
-    return (d == 0U) ? 0 : -1;
-}
+#    if !defined(__TINYC__) && !defined(__COMPCERT__) && !defined(__PCC__) &&      \
+        !defined(__NWCC__) && !defined(__KEFIRCC__) && !defined(__EMSCRIPTEN__) && \
+        !defined(_M_ARM64EC) && !defined(__arm64ec__)
+
+#        if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__) && \
+            !defined(__BIG_ENDIAN__) &&                                               \
+            (defined(__AARCH64EL__) || defined(_M_ARM64) ||                           \
+             (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&          \
+              (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)))
+#            if !defined(__clang__) && defined(_MSC_VER) && _MSC_VER >= 1920
+#                define SLHDSA_CAN_SHA256_ARM64
+#            elif defined(__ARM_NEON) && defined(__has_include) &&                    \
+                ((defined(__clang__) && __clang_major__ >= 16) ||                     \
+                 (!defined(__clang__) && !defined(__NVCOMPILER) && !defined(__PGI) && \
+                  defined(__GNUC__) && __GNUC__ >= 6))
+#                if __has_include(<arm_neon.h>)
+#                    define SLHDSA_CAN_SHA256_ARM64
+#                endif
+#            endif
+#        endif
+
+#        if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
+#            if !defined(__clang__) && !defined(__INTEL_COMPILER) && defined(_MSC_VER) && \
+                _MSC_VER >= 1920
+#                define SLHDSA_CAN_SHA256_X86_64
+#            elif defined(__SSE2__) && defined(__has_include) && defined(__STDC_HOSTED__) && \
+                __STDC_HOSTED__ && !defined(__clang__) && !defined(__INTEL_COMPILER) &&      \
+                !defined(__NVCOMPILER) && !defined(__PGI) && defined(__GNUC__) && __GNUC__ >= 5
+#                if __has_include(<immintrin.h>)
+#                    define SLHDSA_CAN_SHA256_X86_64
+#                endif
+#            elif defined(__SSE2__) && defined(__has_include) && defined(__STDC_HOSTED__) && \
+                __STDC_HOSTED__ && !defined(__SCE__) && defined(__clang__) &&                \
+                __clang_major__ >= (defined(_MSC_VER) ? 19 : 9)
+#                if __has_include(<immintrin.h>) && __has_extension(gnu_asm)
+#                    define SLHDSA_CAN_SHA256_X86_64
+#                endif
+#            endif
+#        endif
+
+#    endif
+
+#    if defined(SLHDSA_SHA256_ARM64)
+#        ifndef SLHDSA_CAN_SHA256_ARM64
+#            error \
+                "SLHDSA_SHA256_ARM64 needs little-endian AArch64 and GCC 6, Clang 16 or MSVC 2019 or later."
+#        endif
+#    elif defined(SLHDSA_SHA256_X86_64)
+#        ifndef SLHDSA_CAN_SHA256_X86_64
+#            error "SLHDSA_SHA256_X86_64 needs x86_64 and GCC 5, Clang 9 or MSVC 2019 or later."
+#        endif
+#    elif !defined(SLHDSA_SHA256_PORTABLE) && !defined(SLHDSA_SHA256_CUSTOM)
+#        if defined(SLHDSA_CAN_SHA256_ARM64)
+/* Already enabled, or on Apple, where all 64-bit CPUs have them */
+#            if defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO) ||       \
+                (defined(__APPLE__) && defined(__STDC_HOSTED__) && __STDC_HOSTED__ && \
+                 (defined(__ENVIRONMENT_OS_VERSION_MIN_REQUIRED__) ||                 \
+                  defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)))
+#                define SLHDSA_SHA256_ARM64
+#            elif defined(__linux__) && !defined(__UCLIBC__) && defined(__STDC_HOSTED__) && \
+                __STDC_HOSTED__ && defined(__has_include)
+#                if __has_include(<sys/auxv.h>)
+#                    include <sys/auxv.h>
+#                    define SLHDSA_SHA256_ARM64
+#                    define SLHDSA_SHA256_DISPATCH
+#                endif
+#            endif
+#        elif defined(SLHDSA_CAN_SHA256_X86_64)
+#            define SLHDSA_SHA256_X86_64
+#            if !defined(__SHA__) || !defined(__SSSE3__)
+#                define SLHDSA_SHA256_DISPATCH
+#            endif
+#        endif
+#    endif
+
+#    undef SLHDSA_CAN_SHA256_X86_64
+#    undef SLHDSA_CAN_SHA256_ARM64
+
+#    if defined(SLHDSA_SHA256_ARM64)
+#        if !defined(__clang__) && defined(_MSC_VER)
+#            include <arm64_neon.h>
+#        else
+#            include <arm_neon.h>
+#        endif
+#    elif defined(SLHDSA_SHA256_X86_64)
+#        if defined(SLHDSA_SHA256_DISPATCH) && !defined(__clang__) && defined(_MSC_VER)
+#            include <intrin.h>
+#        endif
+#        include <immintrin.h>
+#    endif
 
 #    ifndef SLHDSA_SHA256_CUSTOM
 
@@ -322,6 +288,14 @@ static const uint32_t slhdsa_sha256_k[64] = {
 
 #        if defined(SLHDSA_SHA256_ARM64)
 
+#            ifdef __clang__
+#                pragma clang attribute push(__attribute__((target("neon,sha2"))), \
+                                             apply_to = function)
+#            elif defined(__GNUC__)
+#                pragma GCC push_options
+#                pragma GCC target("+crypto")
+#            endif
+
 #            define SLHDSA_ARM_SHA256_QUAD(s0, s1, m, kptr)           \
                 do {                                                  \
                     uint32x4_t t0_ = vaddq_u32((m), vld1q_u32(kptr)); \
@@ -336,7 +310,7 @@ static const uint32_t slhdsa_sha256_k[64] = {
                 } while (0)
 
 SLHDSA_NOINLINE void
-slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
+slhdsa_sha256_transform_hw(uint32_t state[8], const uint8_t block[64])
 {
     uint32x4_t s0, s1, s0_save, s1_save;
     uint32x4_t m0, m1, m2, m3;
@@ -389,8 +363,21 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 
 #            undef SLHDSA_ARM_SHA256_SCHED
 #            undef SLHDSA_ARM_SHA256_QUAD
+#            ifdef __clang__
+#                pragma clang attribute pop
+#            elif defined(__GNUC__)
+#                pragma GCC pop_options
+#            endif
 
 #        elif defined(SLHDSA_SHA256_X86_64)
+
+#            ifdef __clang__
+#                pragma clang attribute push(__attribute__((target("sha,ssse3"))), \
+                                             apply_to = function)
+#            elif defined(__GNUC__)
+#                pragma GCC push_options
+#                pragma GCC target("sha,ssse3")
+#            endif
 
 #            define SLHDSA_X86_SHA256_QUAD(abef, cdgh, m, kptr)          \
                 do {                                                     \
@@ -410,7 +397,7 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
                 } while (0)
 
 SLHDSA_NOINLINE void
-slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
+slhdsa_sha256_transform_hw(uint32_t state[8], const uint8_t block[64])
 {
     const __m128i bswap = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
     __m128i       s0, s1, abef, cdgh, abef_save, cdgh_save;
@@ -476,8 +463,16 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 
 #            undef SLHDSA_X86_SHA256_SCHED
 #            undef SLHDSA_X86_SHA256_QUAD
+#            ifdef __clang__
+#                pragma clang attribute pop
+#            elif defined(__GNUC__)
+#                pragma GCC pop_options
+#            endif
 
-#        else
+#        endif
+
+#        if (!defined(SLHDSA_SHA256_ARM64) && !defined(SLHDSA_SHA256_X86_64)) || \
+            defined(SLHDSA_SHA256_DISPATCH)
 
 #            define SLHDSA_ROTR32(x, b) (((x) >> (b)) | ((x) << (32U - (b))))
 #            define SLHDSA_S0(x) \
@@ -496,7 +491,7 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
                 ((w0) += SLHDSA_s1(w14) + (w9) + SLHDSA_s0(w1))
 
 SLHDSA_NOINLINE void
-slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
+slhdsa_sha256_transform_portable(uint32_t state[8], const uint8_t block[64])
 {
     uint32_t     w0, w1, w2, w3, w4, w5, w6, w7;
     uint32_t     w8, w9, w10, w11, w12, w13, w14, w15;
@@ -587,6 +582,64 @@ slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
 
 #        endif
 
+#        if defined(SLHDSA_SHA256_DISPATCH)
+
+static int slhdsa_sha256_hw = -1;
+
+#            ifdef SLHDSA_SHA256_X86_64
+static uint32_t
+slhdsa_cpuid(uint32_t leaf, unsigned int reg)
+{
+    uint32_t r[4];
+
+#                if !defined(__clang__) && defined(_MSC_VER)
+    __cpuidex((int *) r, (int) leaf, 0);
+#                else
+    __asm__ __volatile__("cpuid"
+                         : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                         : "0"(leaf), "2"(0U));
+#                endif
+    return r[reg];
+}
+#            endif
+
+SLHDSA_NOINLINE int
+slhdsa_sha256_detect(void)
+{
+    if (slhdsa_sha256_hw >= 0) {
+        return slhdsa_sha256_hw;
+    }
+#            if defined(SLHDSA_SHA256_X86_64)
+    /* SSSE3 and SHA */
+    slhdsa_sha256_hw = slhdsa_cpuid(0U, 0U) >= 7U &&
+                       ((slhdsa_cpuid(1U, 2U) >> 9) & (slhdsa_cpuid(7U, 1U) >> 29) & 1U) != 0U;
+#            else
+    slhdsa_sha256_hw = (getauxval(AT_HWCAP) & (1UL << 6)) != 0U; /* HWCAP_SHA2 */
+#            endif
+    return slhdsa_sha256_hw;
+}
+
+SLHDSA_NOINLINE void
+slhdsa_sha256_transform(uint32_t state[8], const uint8_t block[64])
+{
+    int hw = slhdsa_sha256_hw;
+
+    if (hw < 0) {
+        hw = slhdsa_sha256_detect();
+    }
+    if (hw == 1) {
+        slhdsa_sha256_transform_hw(state, block);
+    } else {
+        slhdsa_sha256_transform_portable(state, block);
+    }
+}
+
+#        elif defined(SLHDSA_SHA256_ARM64) || defined(SLHDSA_SHA256_X86_64)
+#            define slhdsa_sha256_transform slhdsa_sha256_transform_hw
+#        else
+#            define slhdsa_sha256_transform slhdsa_sha256_transform_portable
+#        endif
+
 static void
 slhdsa_sha256_init(slhdsa_sha256_state *st)
 {
@@ -666,6 +719,76 @@ slhdsa_sha256_final_words(slhdsa_sha256_state *st, uint8_t *out, unsigned int wo
 
 #    endif
 
+void
+slhdsa_init(void)
+{
+#    ifdef SLHDSA_SHA256_DISPATCH
+    slhdsa_sha256_detect();
+#    endif
+}
+
+#    ifdef __cplusplus
+extern "C" {
+#    endif
+
+#    define SLHDSA_COMPILER_ASSERT(X) (void) sizeof(char[(X) ? 1 : -1])
+
+#    define SLHDSA_N              16U
+#    define SLHDSA_D              7U
+#    define SLHDSA_XMSS_HEIGHT    9U
+#    define SLHDSA_XMSS_LEAF_MASK ((1U << SLHDSA_XMSS_HEIGHT) - 1U)
+#    define SLHDSA_TREE_MASK      (((uint64_t) 1U << ((SLHDSA_D - 1U) * SLHDSA_XMSS_HEIGHT)) - 1U)
+#    define SLHDSA_FORS_TREES     14U
+#    define SLHDSA_FORS_HEIGHT    12U
+#    define SLHDSA_WOTS_CHAINS    35U
+#    define SLHDSA_WOTS_MAX_DIGIT 15U
+#    define SLHDSA_ADRS_BYTES     22U
+#    define SLHDSA_FORS_SIGBYTES  ((1U + SLHDSA_FORS_HEIGHT) * SLHDSA_N)
+#    define SLHDSA_XMSS_SIGBYTES  ((SLHDSA_WOTS_CHAINS + SLHDSA_XMSS_HEIGHT) * SLHDSA_N)
+
+#    define SLHDSA_ADRS_WOTS_HASH  0U
+#    define SLHDSA_ADRS_WOTS_PK    1U
+#    define SLHDSA_ADRS_TREE       2U
+#    define SLHDSA_ADRS_FORS_TREE  3U
+#    define SLHDSA_ADRS_FORS_ROOTS 4U
+#    define SLHDSA_ADRS_WOTS_PRF   5U
+#    define SLHDSA_ADRS_FORS_PRF   6U
+
+static volatile uint32_t slhdsa_optblocker_u32;
+
+static void
+slhdsa_mem_zero(void *pnt, size_t len)
+{
+    volatile unsigned char *pnt_ = (volatile unsigned char *) pnt;
+    size_t                  i    = 0U;
+
+    while (i < len) {
+        pnt_[i++] = 0U;
+    }
+#    if defined(__clang__) || defined(__GNUC__)
+    __asm__ __volatile__("" : : "r"(pnt) : "memory");
+#    endif
+}
+
+static int
+slhdsa_ct_verify(const uint8_t *b1_, const uint8_t *b2_, size_t len)
+{
+    const volatile uint8_t *b1 = (const volatile uint8_t *) b1_;
+    const volatile uint8_t *b2 = (const volatile uint8_t *) b2_;
+    uint32_t                d  = 0U;
+    size_t                  i;
+
+    for (i = 0U; i < len; i++) {
+        d |= (uint32_t) (b1[i] ^ b2[i]);
+    }
+    d |= slhdsa_optblocker_u32;
+#    if defined(__clang__) || defined(__GNUC__)
+    __asm__ __volatile__("" : "+r"(d) :);
+#    endif
+
+    return (d == 0U) ? 0 : -1;
+}
+
 static void
 slhdsa_sha256_update_pure_msg(slhdsa_sha256_state *st, const uint8_t *ctx, size_t ctxlen,
                               const uint8_t *m, size_t mlen)
@@ -718,15 +841,23 @@ slhdsa_thash_init(slhdsa_sha256_state *st,
 #    endif
 }
 
+/* word1 and word2 are the last two ADRS words. */
 SLHDSA_INLINE void
 slhdsa_thash(uint8_t        out[SLHDSA_N],
              slhdsa_ctx    *hctx,
              const uint8_t  adrs[SLHDSA_ADRS_BYTES],
+             uint32_t       word1,
+             uint32_t       word2,
              const uint8_t *in,
              size_t         inlen)
 {
 #    ifdef SLHDSA_SHA256_CUSTOM
-    slhdsa_thash_init(&hctx->st, hctx, adrs);
+    uint8_t full_adrs[SLHDSA_ADRS_BYTES];
+
+    memcpy(full_adrs, adrs, 14U);
+    slhdsa_store32_be(full_adrs + 14U, word1);
+    slhdsa_store32_be(full_adrs + 18U, word2);
+    slhdsa_thash_init(&hctx->st, hctx, full_adrs);
     slhdsa_sha256_update(&hctx->st, in, inlen);
     slhdsa_sha256_final(&hctx->st, hctx->digest);
     memcpy(out, hctx->digest, SLHDSA_N);
@@ -734,15 +865,20 @@ slhdsa_thash(uint8_t        out[SLHDSA_N],
     slhdsa_sha256_state *st  = &hctx->st;
     size_t               len = SLHDSA_ADRS_BYTES + inlen;
     unsigned int         i;
+    uint8_t              words[8];
 
+    memcpy(st->state, hctx->seeded.state, sizeof st->state);
+    memcpy(st->buf, adrs, 14U);
+    slhdsa_store32_be(words, word1);
+    slhdsa_store32_be(words + 4U, word2);
+    memcpy(st->buf + 14U, words, 8U);
     if (inlen > 2U * SLHDSA_N) {
-        slhdsa_thash_init(st, hctx, adrs);
+        st->count   = (uint64_t) (64U + SLHDSA_ADRS_BYTES) << 3;
+        st->buf_len = SLHDSA_ADRS_BYTES;
         slhdsa_sha256_update(st, in, inlen);
         slhdsa_sha256_final_words(st, out, 4U);
         return;
     }
-    memcpy(st->state, hctx->seeded.state, sizeof st->state);
-    memcpy(st->buf, adrs, SLHDSA_ADRS_BYTES);
     memcpy(st->buf + SLHDSA_ADRS_BYTES, in, inlen);
     st->buf[len] = 0x80U;
     memset(st->buf + len + 1U, 0, 55U - len);
@@ -772,13 +908,6 @@ slhdsa_adrs_init(uint8_t       adrs[SLHDSA_ADRS_BYTES],
     adrs[9] = type;
     slhdsa_store32_be(adrs + 10U, key_pair);
     memset(adrs + 14U, 0, SLHDSA_ADRS_BYTES - 14U);
-}
-
-SLHDSA_INLINE void
-slhdsa_adrs_set_words(uint8_t adrs[SLHDSA_ADRS_BYTES], uint32_t word1, uint32_t word2)
-{
-    slhdsa_store32_be(adrs + 14U, word1);
-    slhdsa_store32_be(adrs + 18U, word2);
 }
 
 static void
@@ -856,23 +985,6 @@ slhdsa_wots_digits(uint32_t digits[SLHDSA_WOTS_CHAINS], const uint8_t msg[SLHDSA
 }
 
 static void
-slhdsa_prf(uint8_t       secret[SLHDSA_N],
-           slhdsa_ctx   *hctx,
-           const uint8_t sk_seed[SLHDSA_N],
-           const uint8_t base_adrs[SLHDSA_ADRS_BYTES],
-           uint8_t       type,
-           uint32_t      key_pair,
-           uint32_t      word1,
-           uint32_t      word2)
-{
-    uint8_t adrs[SLHDSA_ADRS_BYTES];
-
-    slhdsa_adrs_init(adrs, base_adrs, type, key_pair);
-    slhdsa_adrs_set_words(adrs, word1, word2);
-    slhdsa_thash(secret, hctx, adrs, sk_seed, SLHDSA_N);
-}
-
-static void
 slhdsa_wots_pk(uint8_t        pk_out[SLHDSA_N],
                uint8_t        nodes[SLHDSA_WOTS_CHAINS * SLHDSA_N],
                slhdsa_ctx    *hctx,
@@ -888,13 +1000,13 @@ slhdsa_wots_pk(uint8_t        pk_out[SLHDSA_N],
     for (step = 0U; step < SLHDSA_WOTS_MAX_DIGIT; step++) {
         for (i = 0U; i < SLHDSA_WOTS_CHAINS; i++) {
             if (step >= digits[i]) {
-                slhdsa_adrs_set_words(adrs, i, step);
-                slhdsa_thash(nodes + i * SLHDSA_N, hctx, adrs, nodes + i * SLHDSA_N, SLHDSA_N);
+                slhdsa_thash(nodes + i * SLHDSA_N, hctx, adrs, i, step, nodes + i * SLHDSA_N,
+                             SLHDSA_N);
             }
         }
     }
     slhdsa_adrs_init(adrs, base_adrs, SLHDSA_ADRS_WOTS_PK, key_pair);
-    slhdsa_thash(pk_out, hctx, adrs, nodes, SLHDSA_WOTS_CHAINS * SLHDSA_N);
+    slhdsa_thash(pk_out, hctx, adrs, 0U, 0U, nodes, SLHDSA_WOTS_CHAINS * SLHDSA_N);
 }
 
 typedef struct slhdsa_sig_writer {
@@ -941,6 +1053,7 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
     uint8_t               path[SLHDSA_FORS_HEIGHT * SLHDSA_N];
     uint8_t               wots_nodes[SLHDSA_WOTS_CHAINS * SLHDSA_N];
     uint8_t               tree_adrs[SLHDSA_ADRS_BYTES];
+    uint8_t               prf_adrs[SLHDSA_ADRS_BYTES];
     uint8_t              *node       = stack;
     unsigned int          height     = (is_fors != 0) ? SLHDSA_FORS_HEIGHT : SLHDSA_XMSS_HEIGHT;
     uint32_t              first_leaf = (signed_leaf >> height) << height;
@@ -950,6 +1063,7 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
     unsigned int          z;
 
     if (is_fors != 0) {
+        slhdsa_adrs_init(prf_adrs, base_adrs, SLHDSA_ADRS_FORS_PRF, key_pair);
         slhdsa_adrs_init(tree_adrs, base_adrs, SLHDSA_ADRS_FORS_TREE, key_pair);
     } else {
         slhdsa_adrs_init(tree_adrs, base_adrs, SLHDSA_ADRS_TREE, 0U);
@@ -958,13 +1072,12 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
     for (i = 0U; i < ((uint32_t) 1U << height); i++) {
         idx = first_leaf + i;
         if (is_fors != 0) {
-            slhdsa_prf(node, hctx, sk_seed, base_adrs, SLHDSA_ADRS_FORS_PRF, key_pair, 0U, idx);
-            slhdsa_adrs_set_words(tree_adrs, 0U, idx);
-            slhdsa_thash(node, hctx, tree_adrs, node, SLHDSA_N);
+            slhdsa_thash(node, hctx, prf_adrs, 0U, idx, sk_seed, SLHDSA_N);
+            slhdsa_thash(node, hctx, tree_adrs, 0U, idx, node, SLHDSA_N);
         } else {
+            slhdsa_adrs_init(prf_adrs, base_adrs, SLHDSA_ADRS_WOTS_PRF, idx);
             for (j = 0U; j < SLHDSA_WOTS_CHAINS; j++) {
-                slhdsa_prf(wots_nodes + j * SLHDSA_N, hctx, sk_seed, base_adrs,
-                           SLHDSA_ADRS_WOTS_PRF, idx, j, 0U);
+                slhdsa_thash(wots_nodes + j * SLHDSA_N, hctx, prf_adrs, j, 0U, sk_seed, SLHDSA_N);
             }
             slhdsa_wots_pk(node, wots_nodes, hctx, base_adrs, idx, no_digits);
         }
@@ -977,8 +1090,7 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
             }
             idx >>= 1;
             node -= SLHDSA_N;
-            slhdsa_adrs_set_words(tree_adrs, z + 1U, idx);
-            slhdsa_thash(node, hctx, tree_adrs, node, 2U * SLHDSA_N);
+            slhdsa_thash(node, hctx, tree_adrs, z + 1U, idx, node, 2U * SLHDSA_N);
         }
         node += SLHDSA_N;
     }
@@ -992,7 +1104,7 @@ slhdsa_treehash(uint8_t            root[SLHDSA_N],
 static void
 slhdsa_root_from_path(uint8_t        node[SLHDSA_N],
                       slhdsa_ctx    *hctx,
-                      uint8_t        tree_adrs[SLHDSA_ADRS_BYTES],
+                      const uint8_t  tree_adrs[SLHDSA_ADRS_BYTES],
                       uint32_t       idx,
                       const uint8_t *path,
                       unsigned int   height)
@@ -1009,8 +1121,7 @@ slhdsa_root_from_path(uint8_t        node[SLHDSA_N],
             memcpy(children + SLHDSA_N, node, SLHDSA_N);
         }
         idx >>= 1;
-        slhdsa_adrs_set_words(tree_adrs, z + 1U, idx);
-        slhdsa_thash(node, hctx, tree_adrs, children, sizeof children);
+        slhdsa_thash(node, hctx, tree_adrs, z + 1U, idx, children, sizeof children);
     }
 }
 
@@ -1032,6 +1143,7 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
     uint8_t             secret[SLHDSA_N];
     uint8_t             adrs[SLHDSA_ADRS_BYTES];
     uint8_t             sub_adrs[SLHDSA_ADRS_BYTES];
+    uint8_t             prf_adrs[SLHDSA_ADRS_BYTES];
     uint32_t            fors_leaves[SLHDSA_FORS_TREES];
     uint32_t            digits[SLHDSA_WOTS_CHAINS];
     uint64_t            tree;
@@ -1062,9 +1174,9 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
     slhdsa_adrs_init(sub_adrs, adrs, SLHDSA_ADRS_FORS_ROOTS, key_pair);
     slhdsa_thash_init(&roots_st, &hctx, sub_adrs);
 
+    slhdsa_adrs_init(prf_adrs, adrs, SLHDSA_ADRS_FORS_PRF, key_pair);
     for (i = 0U; i < SLHDSA_FORS_TREES; i++) {
-        slhdsa_prf(secret, &hctx, sk_seed, adrs, SLHDSA_ADRS_FORS_PRF, key_pair, 0U,
-                   fors_leaves[i]);
+        slhdsa_thash(secret, &hctx, prf_adrs, 0U, fors_leaves[i], sk_seed, SLHDSA_N);
         slhdsa_sig_write(writer, secret, SLHDSA_N);
         slhdsa_treehash(node, writer, &hctx, sk_seed, adrs, key_pair, fors_leaves[i], 1);
         slhdsa_sha256_update(&roots_st, node, SLHDSA_N);
@@ -1075,12 +1187,12 @@ slhdsa_sign_pass(slhdsa_sig_writer *writer,
         slhdsa_adrs_set_layer_tree(adrs, (uint8_t) layer, tree);
         slhdsa_wots_digits(digits, node);
 
+        slhdsa_adrs_init(prf_adrs, adrs, SLHDSA_ADRS_WOTS_PRF, key_pair);
         slhdsa_adrs_init(sub_adrs, adrs, SLHDSA_ADRS_WOTS_HASH, key_pair);
         for (i = 0U; i < SLHDSA_WOTS_CHAINS; i++) {
-            slhdsa_prf(secret, &hctx, sk_seed, adrs, SLHDSA_ADRS_WOTS_PRF, key_pair, i, 0U);
+            slhdsa_thash(secret, &hctx, prf_adrs, i, 0U, sk_seed, SLHDSA_N);
             for (step = 0U; step < digits[i]; step++) {
-                slhdsa_adrs_set_words(sub_adrs, i, step);
-                slhdsa_thash(secret, &hctx, sub_adrs, secret, SLHDSA_N);
+                slhdsa_thash(secret, &hctx, sub_adrs, i, step, secret, SLHDSA_N);
             }
             slhdsa_sig_write(writer, secret, SLHDSA_N);
         }
@@ -1131,8 +1243,7 @@ slhdsa_verify_core(const uint8_t  sig[slhdsa_BYTES],
     for (i = 0U; i < SLHDSA_FORS_TREES; i++) {
         const uint8_t *tsig = fors_sig + (size_t) i * SLHDSA_FORS_SIGBYTES;
 
-        slhdsa_adrs_set_words(sub_adrs, 0U, fors_leaves[i]);
-        slhdsa_thash(node, &hctx, sub_adrs, tsig, SLHDSA_N);
+        slhdsa_thash(node, &hctx, sub_adrs, 0U, fors_leaves[i], tsig, SLHDSA_N);
         slhdsa_root_from_path(node, &hctx, sub_adrs, fors_leaves[i], tsig + SLHDSA_N,
                               SLHDSA_FORS_HEIGHT);
         slhdsa_sha256_update(&roots_st, node, SLHDSA_N);
