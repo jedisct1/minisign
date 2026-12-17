@@ -180,7 +180,7 @@ trim(char *str)
 const char *
 file_basename(const char *file)
 {
-    char *ptr;
+    const char *ptr;
 
     if ((ptr = strrchr(file, DIR_SEP)) != NULL) {
         return ptr + 1;
