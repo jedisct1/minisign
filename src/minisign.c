@@ -962,7 +962,7 @@ update_password(const char *sk_file, int unencrypted_key, int ed25519)
     if (unencrypted_key == 0) {
         encrypt_key(seckey_struct, sk_file);
     }
-    if ((fp = fopen_create_useronly(sk_file)) == NULL) {
+    if ((fp = fopen(sk_file, "r+")) == NULL) {
         exit_err(sk_file);
     }
     trim(sk_comment_line);
