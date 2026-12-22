@@ -205,7 +205,7 @@ message_load(size_t *message_len, const char *message_file, SigFormat format,
         return message_load_hashed(message_len, message_file, format, trusted_comment, message_fp);
     }
     if ((fp = fopen(message_file, "rb")) == NULL || fseeko(fp, 0, SEEK_END) != 0 ||
-        (message_len_ = ftello(fp)) == (off_t) -1) {
+        (message_len_ = ftello(fp)) == (off_t) -1 || (fgetc(fp) == EOF && ferror(fp) != 0)) {
         exit_err(message_file);
     }
     if ((uintmax_t) message_len_ > (uintmax_t) SIZE_MAX || message_len_ < (off_t) 0) {
