@@ -1031,7 +1031,7 @@ main(int argc, char **argv)
     char         *legacy_sk_file;
     SeckeyStruct *seckey_struct;
 #endif
-    const char *sig_file     = NULL;
+    char       *sig_file     = NULL;
     const char *message_file = NULL;
     char       *ed25519_sig_file;
 #ifndef VERIFY_ONLY
@@ -1043,6 +1043,7 @@ main(int argc, char **argv)
 #endif
     unsigned char opt_seen[16] = { 0 };
     int           opt_flag;
+    int           ret    = 0;
     int           quiet  = 0;
     int           output = 0;
 #ifndef VERIFY_ONLY
@@ -1145,7 +1146,8 @@ main(int argc, char **argv)
             break;
 #endif
         case 'x':
-            sig_file = optarg;
+            free(sig_file);
+            sig_file = xstrdup(optarg);
             break;
         case 'v':
             puts(VERSION_STRING);
@@ -1199,8 +1201,9 @@ main(int argc, char **argv)
         if (pk_file == NULL) {
             pk_file = ed25519 != 0 ? SIG_DEFAULT_PKFILE : SIG_DEFAULT_PKFILE2;
         }
-        return generate(ed25519 != 0 ? KEYALG_ED25519 : KEYALG_SLHDSA, pk_file, sk_file, comment,
-                        force, unencrypted_key, sk_file_is_default) != 0;
+        ret = generate(ed25519 != 0 ? KEYALG_ED25519 : KEYALG_SLHDSA, pk_file, sk_file, comment,
+                       force, unencrypted_key, sk_file_is_default);
+        break;
     case ACTION_SIGN:
         if (message_file == NULL) {
             usage();
@@ -1214,18 +1217,22 @@ main(int argc, char **argv)
         }
         seckey_unlock(seckey_struct, sk_file);
         if (sig_file == NULL || *sig_file == 0) {
+            free(sig_file);
             sig_file = append_sig_suffix(message_file, key_alg(seckey_struct->sig_alg));
         }
         if (comment == NULL || *comment == 0) {
             comment = key_alg(seckey_struct->sig_alg) == KEYALG_SLHDSA ? DEFAULT_COMMENT2
                                                                        : DEFAULT_COMMENT;
         }
-        return sign_all(seckey_struct, pubkey_struct, message_file, (const char **) &argv[optind],
-                        argc - optind, sig_file, comment, trusted_comment, sign_legacy) != 0;
+        ret = sign_all(seckey_struct, pubkey_struct, message_file, (const char **) &argv[optind],
+                       argc - optind, sig_file, comment, trusted_comment, sign_legacy);
+        break;
     case ACTION_RECREATE_PK:
-        return recreate_pk(pk_file, sk_file, force, ed25519) != 0;
+        ret = recreate_pk(pk_file, sk_file, force, ed25519);
+        break;
     case ACTION_UPDATE_PASSWORD:
-        return update_password(sk_file, unencrypted_key, ed25519) != 0;
+        ret = update_password(sk_file, unencrypted_key, ed25519);
+        break;
 #endif
     case ACTION_VERIFY:
         if (message_file == NULL) {
@@ -1241,6 +1248,7 @@ main(int argc, char **argv)
         }
         pubkey_struct = pubkey_load(pk_file, pubkey_s);
         if (sig_file == NULL || *sig_file == 0) {
+            free(sig_file);
             sig_file = append_sig_suffix(message_file, key_alg(pubkey_struct->sig_alg));
             if (hint_ed25519 != 0 && file_is_missing(sig_file)) {
                 ed25519_sig_file = append_sig_suffix(message_file, KEYALG_ED25519);
@@ -1252,10 +1260,16 @@ main(int argc, char **argv)
                 free(ed25519_sig_file);
             }
         }
-        return verify(pubkey_struct, message_file, sig_file, quiet, output, allow_legacy,
-                      hint_ed25519);
+        ret = verify(pubkey_struct, message_file, sig_file, quiet, output, allow_legacy,
+                     hint_ed25519);
+        break;
     default:
         usage();
     }
-    return 0;
+#ifndef VERIFY_ONLY
+    free(sk_file);
+#endif
+    free(sig_file);
+
+    return ret;
 }
